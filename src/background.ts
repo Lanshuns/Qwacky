@@ -1,27 +1,18 @@
 type BrowserType = typeof chrome;
 
-interface FirefoxBrowserType extends BrowserType {
-  menus?: {
-    removeAll: () => Promise<void>;
-    create: (options: chrome.contextMenus.CreateProperties) => Promise<void>;
-    onClicked: {
-      addListener: (callback: (info: chrome.contextMenus.OnClickData, tab?: chrome.tabs.Tab) => void) => void;
-    };
-  };
-}
-
-declare let browser: FirefoxBrowserType;
-const api: FirefoxBrowserType = typeof browser !== 'undefined' ? browser : chrome as FirefoxBrowserType;
+declare let browser: BrowserType;
+const api: BrowserType = typeof browser !== 'undefined' ? browser : chrome;
 
 import { DuckService } from './services/DuckService'
-import { SyncService } from './services/SyncService'
-import { errorMessage } from './utils/safeOps'
+import { syncService } from './services/SyncService'
+import { errorMessage, safeSendTabMessage } from './utils/safeOps'
 import { contextMenusUnsupportedOnPlatform } from './utils/platform'
 
 const duckService = new DuckService()
-const syncService = new SyncService()
 
 const FEATURE_STATE_KEY = 'contextMenuEnabled'
+const AUTOFILL_PENDING_KEY = 'autofillPending'
+const AUTOFILL_PENDING_MS = 5 * 60 * 1000
 const PARENT_MENU_ID = 'qwacky-menu'
 const CONTEXT_MENU_ID = 'generate-duck-address'
 const CONVERT_MENU_ID = 'convert-send-address'
@@ -40,9 +31,9 @@ const FeatureState = {
 }
 
 const Permissions = {
-  async check(): Promise<boolean> {    
+  async check(): Promise<boolean> {
     const requiredPermissions = ['activeTab', 'clipboardWrite', 'scripting']
-    
+
     try {
       const results = await Promise.all(
         requiredPermissions.map(p => api.permissions.contains({ permissions: [p] }))
@@ -61,22 +52,21 @@ const Permissions = {
   }
 }
 
-const ContextMenu = {
-  menuExists: false,
+const autofillAllowed = async (): Promise<boolean> => {
+  const enabled = await FeatureState.get()
+  if (!enabled) return false
+  return Permissions.check()
+}
 
-  async ensureRemoved(): Promise<void> {
+const ContextMenu = {
+  async removeAll(): Promise<void> {
     if (!api.contextMenus) return;
 
     return new Promise<void>((resolve) => {
-      if (this.menuExists) {
-        api.contextMenus.removeAll(() => {
-          void chrome.runtime.lastError;
-          this.menuExists = false;
-          resolve();
-        });
-      } else {
+      api.contextMenus.removeAll(() => {
+        void chrome.runtime.lastError;
         resolve();
-      }
+      });
     });
   },
 
@@ -87,7 +77,7 @@ const ContextMenu = {
     }
 
     try {
-      await this.ensureRemoved();
+      await this.removeAll();
 
       return new Promise<boolean>((resolve) => {
         api.contextMenus.create({
@@ -100,7 +90,6 @@ const ContextMenu = {
             resolve(false);
             return;
           }
-          this.menuExists = true;
           api.contextMenus.create({
             id: CONTEXT_MENU_ID,
             parentId: PARENT_MENU_ID,
@@ -123,7 +112,7 @@ const ContextMenu = {
 
   async remove(): Promise<boolean> {
     try {
-      await this.ensureRemoved();
+      await this.removeAll();
       return true;
     } catch (error) {
       console.error('Menu removal error:', error);
@@ -148,6 +137,7 @@ const Feature = {
         return { success: false, reason: 'permissions' }
       }
 
+      registerContextMenuListener()
       const menuCreated = await ContextMenu.create()
 
       if (!menuCreated) {
@@ -179,6 +169,39 @@ const Feature = {
     return enabled ? this.enable() : this.disable()
   }
 }
+
+const isPopupOpen = async (): Promise<boolean> => {
+  try {
+    await api.runtime.sendMessage({ action: 'autofillEnabled' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+const openPopup = async (): Promise<boolean> => {
+  try {
+    await api.action.openPopup()
+    return true
+  } catch {
+    return false
+  }
+}
+
+const finishAutofillSetup = async (): Promise<void> => {
+  const { [AUTOFILL_PENDING_KEY]: pendingSince } = await api.storage.local.get(AUTOFILL_PENDING_KEY)
+  if (!pendingSince || Date.now() - pendingSince > AUTOFILL_PENDING_MS) return
+  if (!await Permissions.check()) return
+
+  const result = await Feature.enable()
+  await api.storage.local.remove(AUTOFILL_PENDING_KEY)
+  if (!result.success || await isPopupOpen() || await openPopup()) return
+
+  await api.action?.setBadgeText({ text: 'ON' })
+  setTimeout(() => api.action?.setBadgeText({ text: '' }), BADGE_RESET_MS)
+}
+
+api.permissions.onAdded.addListener(finishAutofillSetup)
 
 const initialize = async () => {
   try {
@@ -223,14 +246,15 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       .catch(() => sendResponse({ enabled: false }))
     return true
   }
-  
+
   if (message.action === 'toggleFeature') {
-    Feature.toggle(message.enabled)
+    api.storage.local.remove(AUTOFILL_PENDING_KEY)
+      .then(() => Feature.toggle(message.enabled))
       .then(result => sendResponse(result))
       .catch(() => sendResponse({ success: false, reason: 'error' }))
     return true
   }
-  
+
   if (message.action === 'openDdgEmail') {
     const ddgUrl = 'https://duckduckgo.com/email/settings/account'
 
@@ -244,7 +268,7 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         if (tid === tabId && changeInfo.status === 'complete') {
           cleanup();
           setTimeout(() => {
-            api.tabs.sendMessage(tabId, { action: 'ddg-auth' });
+            void safeSendTabMessage(api, tabId, { action: 'ddg-auth' });
           }, 500);
         }
       };
@@ -287,38 +311,6 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       })
     }
     return false
-  }
-
-  if (message.action === 'reload-extension') {
-    try {
-      setTimeout(() => api.runtime.reload(), 500)
-      sendResponse({ success: true })
-    } catch (error) {
-      sendResponse({ success: false, error: String(error) })
-    }
-    return true
-  }
-
-  if (message.action === 'requestOTP') {
-    if (typeof message.username !== 'string') {
-      sendResponse({ status: 'error', message: 'Invalid username' })
-      return true
-    }
-    duckService.login(message.username)
-      .then(sendResponse)
-      .catch(err => sendResponse({ status: 'error', message: errorMessage(err) }))
-    return true
-  }
-
-  if (message.action === 'verifyOTP') {
-    if (typeof message.username !== 'string' || typeof message.otp !== 'string') {
-      sendResponse({ status: 'error', message: 'Invalid credentials' })
-      return true
-    }
-    duckService.verifyOTP(message.username, message.otp)
-      .then(sendResponse)
-      .catch(err => sendResponse({ status: 'error', message: errorMessage(err) }))
-    return true
   }
 
   if (message.action === 'auto-login') {
@@ -392,6 +384,7 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           loginState: 'login',
           auto_login_account: resolvedUsername
         })
+        await syncService.syncSessionIfEnabled()
 
         sendResponse({ status: 'success' })
       } catch (err) {
@@ -402,125 +395,153 @@ api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true
   }
 
-  if (message.action === 'generateAddress') {
-    duckService.generateAddress(message.domain)
-      .then(sendResponse)
-      .catch(err => sendResponse({ status: 'error', message: errorMessage(err) }))
-    return true
-  }
-
   return false
 })
 
 const GENERATING_MESSAGE = 'Generating duck address...'
+const INJECT_FAILED_TITLE = "Qwacky can't fill in on this page"
+const BADGE_RESET_MS = 4000
 
-const showPending = async (tabId: number, message: string): Promise<void> => {
+let badgeResetTimer: ReturnType<typeof setTimeout> | null = null
+
+const showBadgeFeedback = (tabId: number, title: string) => {
+  if (!api.action) return
+
+  if (badgeResetTimer) clearTimeout(badgeResetTimer)
+  api.action.setBadgeText({ tabId, text: '!' }).catch(() => {})
+  api.action.setTitle({ tabId, title }).catch(() => {})
+
+  badgeResetTimer = setTimeout(() => {
+    badgeResetTimer = null
+    const manifest = api.runtime.getManifest()
+    api.action.setBadgeText({ tabId, text: '' }).catch(() => {})
+    api.action.setTitle({ tabId, title: manifest.action?.default_title || manifest.name }).catch(() => {})
+  }, BADGE_RESET_MS)
+}
+
+const injectContentScript = async (tabId: number): Promise<boolean> => {
   try {
     await api.scripting.executeScript({
       target: { tabId },
       files: ['contentScript.js']
     })
-    await api.tabs.sendMessage(tabId, { type: 'show-pending', message })
+    return true
   } catch {
+    return false
+  }
+}
+
+const showPending = async (tabId: number, message: string): Promise<boolean> => {
+  const injected = await injectContentScript(tabId)
+  if (!injected) return false
+  await safeSendTabMessage(api, tabId, { type: 'show-pending', message })
+  return true
+}
+
+const hostnameOf = (url?: string): string | undefined => {
+  if (!url) return undefined
+  try {
+    return new URL(url).hostname || undefined
+  } catch {
+    return undefined
+  }
+}
+
+const performGenerate = async (tabId: number, url: string | undefined, source: 'menu' | 'shortcut') => {
+  try {
+    if (!(await autofillAllowed())) return
+
+    const injected = await showPending(tabId, GENERATING_MESSAGE)
+    if (!injected) {
+      showBadgeFeedback(tabId, INJECT_FAILED_TITLE)
+      return
+    }
+
+    const response = await duckService.generateAddress(hostnameOf(url), source)
+
+    if (response.status === 'error') {
+      await safeSendTabMessage(api, tabId, {
+        type: 'show-notification',
+        message: response.message || 'Failed to generate address. Login required?'
+      })
+      return
+    }
+
+    await safeSendTabMessage(api, tabId, {
+      type: 'fill-address',
+      address: response.address
+    })
+  } catch (error) {
+    console.error('Error generating address:', error)
   }
 }
 
 const performConvert = async (tabId: number, selectionText: string) => {
   try {
-    await api.scripting.executeScript({
-      target: { tabId },
-      files: ['contentScript.js']
-    })
+    if (!(await autofillAllowed())) return
+
+    const injected = await injectContentScript(tabId)
+    if (!injected) {
+      showBadgeFeedback(tabId, INJECT_FAILED_TITLE)
+      return
+    }
 
     const selection = (selectionText || '').trim()
     const match = selection.match(/[^\s@]+@[^\s@]+\.[^\s@]+/)
     const email = match?.[0]
     if (!email) {
-      try {
-        await api.tabs.sendMessage(tabId, {
-          type: 'show-notification',
-          message: 'Select a recipient email to convert'
-        });
-      } catch {
-      }
+      await safeSendTabMessage(api, tabId, {
+        type: 'show-notification',
+        message: 'Select a recipient email to convert'
+      })
       return
     }
 
     const userData = await duckService.getUserData()
     if (!userData?.user?.username) {
-      try {
-        await api.tabs.sendMessage(tabId, {
-          type: 'show-notification',
-          message: 'You need to login first'
-        });
-      } catch {
-      }
+      await safeSendTabMessage(api, tabId, {
+        type: 'show-notification',
+        message: 'You need to login first'
+      })
       return
     }
 
     const alias = email.replace('@', '_at_') + '_' + userData.user.username + '@duck.com'
     await duckService.saveReverseAlias(email, alias)
 
-    try {
-      await api.tabs.sendMessage(tabId, {
-        type: 'replace-selection',
-        text: alias,
-        find: email
-      });
-    } catch {
-    }
+    await safeSendTabMessage(api, tabId, {
+      type: 'replace-selection',
+      text: alias,
+      find: email
+    })
   } catch (error) {
     console.error('Error converting selection:', error)
   }
 }
 
-if (api.contextMenus) {
-  api.contextMenus.onClicked.addListener(async (info, tab) => {
-    if (!tab?.id || tab.id < 0) return
+const handleContextMenuClick = async (info: chrome.contextMenus.OnClickData, tab?: chrome.tabs.Tab) => {
+  if (!tab?.id || tab.id < 0) return
 
-    if (info.menuItemId === CONTEXT_MENU_ID) {
-      try {
-        let domain = ''
-        if (tab.url) {
-          try {
-            domain = new URL(tab.url).hostname
-          } catch {}
-        }
+  if (info.menuItemId === CONTEXT_MENU_ID) {
+    await performGenerate(tab.id, tab.url, 'menu')
+    return
+  }
 
-        const pending = duckService.generateAddress(domain || undefined, 'menu')
-        await showPending(tab.id, GENERATING_MESSAGE)
-        const response = await pending
-
-        if (response.status === 'error') {
-          try {
-            await api.tabs.sendMessage(tab.id, {
-              type: 'show-notification',
-              message: response.message || 'Failed to generate address. Login required?'
-            });
-          } catch {
-          }
-          return
-        }
-
-        try {
-          await api.tabs.sendMessage(tab.id, {
-            type: 'fill-address',
-            address: response.address
-          });
-        } catch {
-        }
-      } catch (error) {
-        console.error('Error in context menu handler:', error)
-      }
-      return
-    }
-
-    if (info.menuItemId === CONVERT_MENU_ID) {
-      await performConvert(tab.id, info.selectionText || '')
-      return
-    }
-  })
+  if (info.menuItemId === CONVERT_MENU_ID) {
+    await performConvert(tab.id, info.selectionText || '')
+    return
+  }
 }
+
+let contextMenuListenerRegistered = false
+
+const registerContextMenuListener = () => {
+  if (contextMenuListenerRegistered || !api.contextMenus) return
+  contextMenuListenerRegistered = true
+  api.contextMenus.onClicked.addListener(handleContextMenuClick)
+}
+
+registerContextMenuListener()
 
 if (api.commands) {
   api.commands.onCommand.addListener(async (command) => {
@@ -531,6 +552,8 @@ if (api.commands) {
       if (!activeTab?.id || activeTab.id < 0) return
 
       if (command === 'convert-send-address') {
+        if (!(await autofillAllowed())) return
+
         let selection = ''
         try {
           const results = await api.scripting.executeScript({
@@ -553,35 +576,7 @@ if (api.commands) {
         return
       }
 
-      let domain = ''
-      if (activeTab.url) {
-        try {
-          domain = new URL(activeTab.url).hostname
-        } catch {}
-      }
-
-      const pending = duckService.generateAddress(domain || undefined, 'shortcut')
-      await showPending(activeTab.id, GENERATING_MESSAGE)
-      const response = await pending
-
-      if (response.status === 'error') {
-        try {
-          await api.tabs.sendMessage(activeTab.id, {
-            type: 'show-notification',
-            message: response.message || 'Failed to generate address. Login required?'
-          });
-        } catch {
-        }
-        return
-      }
-
-      try {
-        await api.tabs.sendMessage(activeTab.id, {
-          type: 'fill-address',
-          address: response.address
-        });
-      } catch {
-      }
+      await performGenerate(activeTab.id, activeTab.url, 'shortcut')
     } catch (error) {
       console.error('Error in command handler:', error)
     }

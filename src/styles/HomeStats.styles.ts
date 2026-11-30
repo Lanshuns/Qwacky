@@ -17,50 +17,13 @@ export const CardLabel = styled.div`
   margin-bottom: 6px;
 `
 
-export const LatestRow = styled.button`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  width: 100%;
-  padding: 8px 10px;
-  margin: 0 -10px;
-  width: calc(100% + 20px);
-  background: none;
-  border: none;
-  border-radius: 8px;
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
-  color: ${props => props.theme.text};
-  transition: background 0.15s ease;
+export const LatestItem = styled.div`
+  margin: -6px -14px -8px;
 
-  &:hover {
-    background: ${props => props.theme.primary}10;
+  .action-buttons {
+    opacity: 1;
+    background: none;
   }
-
-  &:focus-visible {
-    outline: 2px solid ${props => props.theme.borderFocus};
-    outline-offset: 1px;
-  }
-
-  svg {
-    flex-shrink: 0;
-    color: ${props => props.theme.textSecondary};
-  }
-`
-
-export const LatestValue = styled.div`
-  font-size: 14px;
-  font-weight: 500;
-  word-break: break-all;
-  color: ${props => props.theme.text};
-`
-
-export const LatestMeta = styled.div`
-  font-size: 12px;
-  color: ${props => props.theme.textTertiary};
-  margin-top: 2px;
 `
 
 export const EmptyHint = styled.div`
@@ -81,7 +44,7 @@ export const HeadlineNumber = styled.span`
   font-weight: 700;
   line-height: 1;
   letter-spacing: -0.02em;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   font-variant-numeric: tabular-nums;
 `
 
@@ -115,7 +78,7 @@ export const RangeButton = styled.button<{ active?: boolean }>`
   font-weight: 600;
   cursor: pointer;
   background: ${props => props.active ? `${props.theme.primary}22` : 'transparent'};
-  color: ${props => props.active ? props.theme.primary : props.theme.textSecondary};
+  color: ${props => props.active ? props.theme.primaryText : props.theme.textSecondary};
   transition: background 0.15s ease, color 0.15s ease;
 
   &:hover {
@@ -147,7 +110,7 @@ export const RangeSummary = styled.div`
 `
 
 export const Delta = styled.span<{ tone: 'up' | 'down' | 'flat' }>`
-  color: ${props => props.tone === 'up' ? props.theme.primary : props.theme.textSecondary};
+  color: ${props => props.tone === 'up' ? props.theme.primaryText : props.theme.textSecondary};
 `
 
 export const Bars = styled.div<{ dense?: boolean }>`
@@ -171,7 +134,7 @@ export const BarLabels = styled.div<{ dense?: boolean }>`
   display: flex;
   justify-content: ${props => props.dense ? 'space-between' : 'stretch'};
   gap: ${props => props.dense ? '0' : '6px'};
-  margin-bottom: 10px;
+  margin-bottom: var(--qw-barlabels-mb, 10px);
 
   span {
     flex: ${props => props.dense ? '0 0 auto' : '1 1 0'};
@@ -186,19 +149,19 @@ export const BarLabels = styled.div<{ dense?: boolean }>`
 export const Grid = styled.div`
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px;
-  padding-top: 12px;
+  gap: var(--qw-grid-gap, 8px);
+  padding-top: var(--qw-grid-pt, 12px);
   border-top: 1px solid ${props => props.theme.borderLight};
 `
 
 export const Cell = styled.div`
-  padding: 8px 10px;
+  padding: var(--qw-cell-pad, 8px 10px);
   border-radius: 8px;
   background: ${props => props.theme.hover};
 `
 
 export const CellValue = styled.div`
-  font-size: 17px;
+  font-size: var(--qw-cell-value, 17px);
   font-weight: 700;
   line-height: 1.2;
   color: ${props => props.theme.text};
@@ -222,7 +185,7 @@ export const TagRow = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-top: 12px;
+  margin-top: var(--qw-tagrow-mt, 12px);
 `
 
 export const TagPill = styled.span`
@@ -234,7 +197,7 @@ export const TagPill = styled.span`
   font-size: 11px;
   font-weight: 500;
   background: ${props => props.theme.primary}18;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
 
   b {
     font-weight: 700;

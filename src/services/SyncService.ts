@@ -1,24 +1,128 @@
 import { errorMessage } from '../utils/safeOps';
-import { UserData, TimeFormat } from '../types';
+import { UserData, TimeFormat, Address, ReverseAlias } from '../types';
 
-interface Address {
-  value: string;
-  timestamp: number;
-  lastModified?: number;
-  notes?: string;
-  tags?: string[];
-  username?: string;
-}
+type ReverseAliasSync = ReverseAlias;
 
-interface ReverseAliasSync {
-  recipientEmail: string;
-  alias: string;
-  timestamp: number;
-  lastModified?: number;
-  notes?: string;
-  tags?: string[];
-  username: string;
-}
+export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+const QUOTA_ERROR_PATTERN = /QUOTA_BYTES|QuotaExceeded/;
+
+const isQuotaError = (error: unknown): boolean => QUOTA_ERROR_PATTERN.test(errorMessage(error));
+
+const modifiedAt = (record: { lastModified?: number; timestamp: number }): number =>
+  record.lastModified || record.timestamp;
+
+const mergeSameTimestamp = <T extends { notes?: string; tags?: string[] }>(existing: T, incoming: T): T => {
+  const mergedNotes = (incoming.notes && !(existing.notes || '').includes(incoming.notes))
+    ? `${existing.notes || ''} | ${incoming.notes}`.trim().replace(/^\| /, '')
+    : existing.notes;
+  const mergedTags = [...new Set([...(existing.tags || []), ...(incoming.tags || [])])];
+  return { ...existing, notes: mergedNotes, tags: mergedTags.length > 0 ? mergedTags : existing.tags };
+};
+
+export const liveRecords = <T extends { deleted?: boolean }>(records: T[]): T[] =>
+  records.filter(record => !record.deleted);
+
+const slimTombstones = <T extends { deleted?: boolean; notes?: string; tags?: string[] }>(records: T[]): T[] => records.map(record => {
+  if (!record.deleted) return record;
+  const slim = { ...record };
+  delete slim.notes;
+  delete slim.tags;
+  return slim;
+});
+
+export const trashRecords = <T extends { deleted?: boolean; purged?: boolean }>(records: T[]): T[] =>
+  records.filter(record => record.deleted && !record.purged);
+
+const withPurged = <T extends { deleted?: boolean; purged?: boolean; notes?: string; tags?: string[]; lastModified?: number; timestamp: number }>(base: T, a: T, b: T): T => {
+  if (!a.deleted || !b.deleted || !(a.purged || b.purged) || modifiedAt(a) !== modifiedAt(b)) return base;
+  const purged = { ...base, purged: true };
+  delete purged.notes;
+  delete purged.tags;
+  return purged;
+};
+
+const hasUnsyncedChanges = <T extends { deleted?: boolean; purged?: boolean; lastModified?: number; timestamp: number }>(
+  merged: T[],
+  incoming: T[],
+  keyOf: (record: T) => string
+): boolean => {
+  const byKey = new Map(incoming.map(record => [keyOf(record), record]));
+  return merged.some(record => {
+    const other = byKey.get(keyOf(record));
+    if (!other) return !!record.deleted;
+    return modifiedAt(record) > modifiedAt(other) || (!!record.purged && !other.purged);
+  });
+};
+
+export const pruneTombstones = <T extends { deleted?: boolean; lastModified?: number; timestamp: number }>(
+  records: T[],
+  now: number = Date.now()
+): T[] => records.filter(record => !record.deleted || modifiedAt(record) > now - TOMBSTONE_TTL_MS);
+
+const mergeAddressRecords = (localAddresses: Address[], syncAddresses: Address[]): Address[] => {
+  const merged = new Map<string, Address>();
+
+  [...localAddresses, ...syncAddresses].forEach(addr => {
+    const existing = merged.get(addr.value);
+
+    if (!existing) {
+      merged.set(addr.value, {
+        ...addr,
+        lastModified: modifiedAt(addr)
+      });
+      return;
+    }
+
+    const existingMod = modifiedAt(existing);
+    const incomingMod = modifiedAt(addr);
+
+    if (incomingMod > existingMod) {
+      merged.set(addr.value, withPurged({
+        ...addr,
+        active: addr.active ?? existing.active,
+        source: addr.source ?? existing.source
+      }, addr, existing));
+    } else {
+      merged.set(addr.value, withPurged({
+        ...(incomingMod === existingMod ? mergeSameTimestamp(existing, addr) : existing),
+        active: existing.active ?? addr.active,
+        source: existing.source ?? addr.source
+      }, addr, existing));
+    }
+  });
+
+  return Array.from(merged.values()).sort((a, b) => b.timestamp - a.timestamp);
+};
+
+const mergeReverseAliasRecords = (local: ReverseAliasSync[], sync: ReverseAliasSync[]): ReverseAliasSync[] => {
+  const merged = new Map<string, ReverseAliasSync>();
+
+  [...local, ...sync].forEach(alias => {
+    const existing = merged.get(alias.recipientEmail);
+
+    if (!existing) {
+      merged.set(alias.recipientEmail, {
+        ...alias,
+        lastModified: modifiedAt(alias),
+      });
+      return;
+    }
+
+    const existingMod = modifiedAt(existing);
+    const incomingMod = modifiedAt(alias);
+
+    if (incomingMod > existingMod) {
+      merged.set(alias.recipientEmail, withPurged(alias, alias, existing));
+    } else if (incomingMod === existingMod) {
+      merged.set(alias.recipientEmail, withPurged(mergeSameTimestamp(existing, alias), alias, existing));
+    } else {
+      merged.set(alias.recipientEmail, withPurged(existing, alias, existing));
+    }
+  });
+
+  return Array.from(merged.values()).sort((a, b) => b.timestamp - a.timestamp);
+};
 
 export interface SyncOptions {
   enabled: boolean;
@@ -53,7 +157,6 @@ export class SyncService {
   private static SYNC_OPTIONS_KEY = 'syncOptions';
   private static SYNC_ENABLED_KEY = 'syncEnabled';
   private static SYNC_LAST_SYNC_KEY = 'lastSyncTime';
-  private static SESSION_CACHE_PREFIX = 'sync_cache_';
   private static COMPRESSION_THRESHOLD = 4096;
 
   private syncLock: Promise<void> = Promise.resolve();
@@ -61,9 +164,6 @@ export class SyncService {
     data: any[];
     waiters: Array<{ resolve: () => void; reject: (error: unknown) => void }>;
   }>();
-
-  constructor() {
-  }
 
   private acquireLock(): Promise<() => void> {
     let release: () => void;
@@ -245,35 +345,6 @@ export class SyncService {
     }
   }
 
-  private async getFromSessionCache(key: string): Promise<any> {
-    try {
-      const cacheKey = SyncService.SESSION_CACHE_PREFIX + key;
-      const result = await chrome.storage.session.get(cacheKey);
-      return result[cacheKey] || null;
-    } catch (error) {
-      console.error('Session cache read error:', error);
-      return null;
-    }
-  }
-
-  private async saveToSessionCache(key: string, data: any): Promise<void> {
-    try {
-      const cacheKey = SyncService.SESSION_CACHE_PREFIX + key;
-      await chrome.storage.session.set({ [cacheKey]: data });
-    } catch (error) {
-      console.error('Session cache write error:', error);
-    }
-  }
-
-  private async clearSessionCache(key: string): Promise<void> {
-    try {
-      const cacheKey = SyncService.SESSION_CACHE_PREFIX + key;
-      await chrome.storage.session.remove(cacheKey);
-    } catch (error) {
-      console.error('Session cache clear error:', error);
-    }
-  }
-
   private async getCurrentUsername(): Promise<string | null> {
     const result = await chrome.storage.local.get('user_data');
     const userData = result.user_data;
@@ -313,7 +384,7 @@ export class SyncService {
       }
     }
 
-    const merged = await mergeFn(dataWithTimestamp, syncData);
+    const merged = pruneTombstones(await mergeFn(dataWithTimestamp, syncData));
 
     const mergedJson = JSON.stringify(merged);
     const finalData = mergedJson.length > SyncService.COMPRESSION_THRESHOLD
@@ -330,7 +401,6 @@ export class SyncService {
       [SyncService.SYNC_LAST_SYNC_KEY]: Date.now(),
     });
 
-    await this.saveToSessionCache(syncKey, merged);
     return { count: merged.length };
   }
 
@@ -398,7 +468,7 @@ export class SyncService {
     } catch (error: unknown) {
       console.error('Migration error:', error);
 
-      if (errorMessage(error).includes('QUOTA_BYTES')) {
+      if (isQuotaError(error)) {
         return {
           success: false,
           message: 'Storage quota exceeded. Try reducing the amount of synced data.',
@@ -413,33 +483,7 @@ export class SyncService {
   }
 
   async mergeAddresses(localAddresses: Address[], syncAddresses: Address[]): Promise<Address[]> {
-    const merged = new Map<string, Address>();
-
-    [...localAddresses, ...syncAddresses].forEach(addr => {
-      const existing = merged.get(addr.value);
-
-      if (!existing) {
-        merged.set(addr.value, {
-          ...addr,
-          lastModified: addr.lastModified || addr.timestamp
-        });
-      } else {
-        const existingMod = existing.lastModified || existing.timestamp;
-        const incomingMod = addr.lastModified || addr.timestamp;
-
-        if (incomingMod > existingMod) {
-          merged.set(addr.value, addr);
-        } else if (incomingMod === existingMod) {
-          const mergedNotes = (addr.notes && addr.notes !== existing.notes)
-            ? `${existing.notes || ''} | ${addr.notes}`.trim().replace(/^\| /, '')
-            : existing.notes;
-          const mergedTags = [...new Set([...(existing.tags || []), ...(addr.tags || [])])];
-          merged.set(addr.value, { ...existing, notes: mergedNotes, tags: mergedTags.length > 0 ? mergedTags : existing.tags });
-        }
-      }
-    });
-
-    return Array.from(merged.values()).sort((a, b) => b.timestamp - a.timestamp);
+    return mergeAddressRecords(localAddresses, syncAddresses);
   }
 
   async saveAddressesToSync(username: string, addresses: Address[]): Promise<void> {
@@ -450,31 +494,38 @@ export class SyncService {
 
     const accountKey = `addresses_${username}`;
 
-    const addressesWithTimestamp = addresses.map(addr => ({
+    const addressesWithTimestamp = pruneTombstones(addresses).map(addr => ({
       ...addr,
-      lastModified: addr.lastModified || Date.now()
+      lastModified: addr.lastModified || addr.timestamp
     }));
 
     return this.queueSyncWrite(accountKey, addressesWithTimestamp);
   }
 
+  private async writeSyncList(accountKey: string, data: any[]): Promise<void> {
+    const jsonData = JSON.stringify(data);
+    const dataToStore = jsonData.length > SyncService.COMPRESSION_THRESHOLD
+      ? await this.compressData(jsonData)
+      : jsonData;
+
+    await chrome.storage.sync.set({
+      [accountKey]: dataToStore,
+      [SyncService.SYNC_LAST_SYNC_KEY]: Date.now()
+    });
+  }
+
   private async executeSyncWrite(accountKey: string, data: any[]): Promise<void> {
     try {
-      const jsonData = JSON.stringify(data);
-      const dataToStore = jsonData.length > SyncService.COMPRESSION_THRESHOLD
-        ? await this.compressData(jsonData)
-        : jsonData;
-
-      await chrome.storage.sync.set({
-        [accountKey]: dataToStore,
-        [SyncService.SYNC_LAST_SYNC_KEY]: Date.now()
-      });
-
-      await this.saveToSessionCache(accountKey, data);
+      try {
+        await this.writeSyncList(accountKey, data);
+      } catch (error: unknown) {
+        if (!isQuotaError(error) || !data.some(record => record.deleted)) throw error;
+        await this.writeSyncList(accountKey, slimTombstones(data));
+      }
     } catch (error: unknown) {
       console.error('Sync save error:', error);
 
-      if (errorMessage(error).includes('QUOTA_BYTES')) {
+      if (isQuotaError(error)) {
         await this.setSyncEnabled(false);
         chrome.runtime.sendMessage({ action: 'syncAutoDisabled', reason: 'quota_exceeded' }).catch(() => {});
         throw new Error('Sync quota exceeded. Sync has been disabled.');
@@ -491,12 +542,6 @@ export class SyncService {
     }
 
     const accountKey = `addresses_${username}`;
-    
-    const cached = await this.getFromSessionCache(accountKey);
-    if (cached) {
-      console.log('Session cache hit for', accountKey);
-      return cached;
-    }
 
     try {
       const result = await chrome.storage.sync.get(accountKey);
@@ -514,8 +559,6 @@ export class SyncService {
         addresses = [];
       }
 
-      await this.saveToSessionCache(accountKey, addresses);
-
       return addresses;
     } catch (error) {
       console.error('Sync get error:', error);
@@ -524,8 +567,8 @@ export class SyncService {
   }
 
   async handleSyncChange(accountKey: string, newValue: any): Promise<void> {
-    const syncEnabled = await this.isSyncEnabled();
-    if (!syncEnabled) {
+    const options = await this.getSyncOptions();
+    if (!options.enabled || !options.addresses) {
       return;
     }
 
@@ -536,6 +579,7 @@ export class SyncService {
       return;
     }
 
+    let pushBack: Address[] | null = null;
     const release = await this.acquireLock();
     try {
       const jsonData = await this.decompressData(newValue);
@@ -549,58 +593,28 @@ export class SyncService {
       const localResult = await chrome.storage.local.get(accountKey);
       const localAddresses = localResult[accountKey] || [];
 
-      const mergedAddresses = await this.mergeAddresses(localAddresses, syncAddresses);
+      const mergedAddresses = pruneTombstones(await this.mergeAddresses(localAddresses, syncAddresses));
 
       await chrome.storage.local.set({ [accountKey]: mergedAddresses });
 
-      await this.saveToSessionCache(accountKey, mergedAddresses);
-
-      chrome.runtime.sendMessage({
-        action: 'syncAddressesUpdated',
-        addresses: mergedAddresses
-      }).catch((err: unknown) => {
-        const msg = errorMessage(err);
-        if (!msg.includes('Receiving end does not exist')) {
-          console.error('Message send failed:', msg);
-        }
-      });
+      if (syncAddresses.length > 0 && hasUnsyncedChanges(mergedAddresses, syncAddresses, addr => addr.value)) {
+        pushBack = mergedAddresses;
+      }
     } finally {
       release();
+    }
+
+    if (pushBack) {
+      try {
+        await this.saveAddressesToSync(username, pushBack);
+      } catch (error) {
+        console.error('Sync error (non-fatal):', error);
+      }
     }
   }
 
   async mergeReverseAliases(local: ReverseAliasSync[], sync: ReverseAliasSync[]): Promise<ReverseAliasSync[]> {
-    const merged = new Map<string, ReverseAliasSync>();
-
-    [...local, ...sync].forEach(alias => {
-      const existing = merged.get(alias.recipientEmail);
-
-      if (!existing) {
-        merged.set(alias.recipientEmail, {
-          ...alias,
-          lastModified: alias.lastModified || alias.timestamp,
-        });
-      } else {
-        const existingMod = existing.lastModified || existing.timestamp;
-        const incomingMod = alias.lastModified || alias.timestamp;
-
-        if (incomingMod > existingMod) {
-          merged.set(alias.recipientEmail, alias);
-        } else if (incomingMod === existingMod) {
-          const mergedNotes = (alias.notes && alias.notes !== existing.notes)
-            ? `${existing.notes || ''} | ${alias.notes}`.trim().replace(/^\| /, '')
-            : existing.notes;
-          const mergedTags = [...new Set([...(existing.tags || []), ...(alias.tags || [])])];
-          merged.set(alias.recipientEmail, {
-            ...existing,
-            notes: mergedNotes,
-            tags: mergedTags.length > 0 ? mergedTags : existing.tags,
-          });
-        }
-      }
-    });
-
-    return Array.from(merged.values()).sort((a, b) => b.timestamp - a.timestamp);
+    return mergeReverseAliasRecords(local, sync);
   }
 
   async saveReverseAliasesToSync(username: string, aliases: ReverseAliasSync[]): Promise<void> {
@@ -611,9 +625,9 @@ export class SyncService {
 
     const accountKey = `reverse_aliases_${username}`;
 
-    const aliasesWithTimestamp = aliases.map(alias => ({
+    const aliasesWithTimestamp = pruneTombstones(aliases).map(alias => ({
       ...alias,
-      lastModified: alias.lastModified || Date.now(),
+      lastModified: alias.lastModified || alias.timestamp,
     }));
 
     return this.queueSyncWrite(accountKey, aliasesWithTimestamp);
@@ -626,11 +640,6 @@ export class SyncService {
     }
 
     const accountKey = `reverse_aliases_${username}`;
-
-    const cached = await this.getFromSessionCache(accountKey);
-    if (cached) {
-      return cached;
-    }
 
     try {
       const result = await chrome.storage.sync.get(accountKey);
@@ -646,7 +655,6 @@ export class SyncService {
         aliases = [];
       }
 
-      await this.saveToSessionCache(accountKey, aliases);
       return aliases;
     } catch (error) {
       console.error('Sync get reverse aliases error:', error);
@@ -667,6 +675,7 @@ export class SyncService {
       return;
     }
 
+    let pushBack: ReverseAliasSync[] | null = null;
     const release = await this.acquireLock();
     try {
       const jsonData = await this.decompressData(newValue);
@@ -680,26 +689,46 @@ export class SyncService {
       const localResult = await chrome.storage.local.get(accountKey);
       const localAliases = localResult[accountKey] || [];
 
-      const mergedAliases = await this.mergeReverseAliases(localAliases, syncAliases);
+      const mergedAliases = pruneTombstones(await this.mergeReverseAliases(localAliases, syncAliases));
 
       await chrome.storage.local.set({ [accountKey]: mergedAliases });
-      await this.saveToSessionCache(accountKey, mergedAliases);
 
-      chrome.runtime.sendMessage({
-        action: 'syncReverseAliasesUpdated',
-        reverseAliases: mergedAliases,
-      }).catch((err: unknown) => {
-        const msg = errorMessage(err);
-        if (!msg.includes('Receiving end does not exist')) {
-          console.error('Message send failed:', msg);
-        }
-      });
+      if (syncAliases.length > 0 && hasUnsyncedChanges(mergedAliases, syncAliases, alias => alias.recipientEmail)) {
+        pushBack = mergedAliases;
+      }
     } finally {
       release();
     }
+
+    if (pushBack) {
+      try {
+        await this.saveReverseAliasesToSync(username, pushBack);
+      } catch (error) {
+        console.error('Sync error (non-fatal):', error);
+      }
+    }
   }
 
-  async saveSessionToSync(): Promise<void> {
+  async syncSessionIfEnabled(): Promise<void> {
+    try {
+      const options = await this.getSyncOptions();
+      if (!options.enabled || !options.session) {
+        return;
+      }
+      await this.saveSessionToSync(true);
+    } catch (error) {
+      console.error('Session sync error (non-fatal):', error);
+    }
+  }
+
+  private async getSyncedSessionAccounts(): Promise<SessionSyncData['accounts']> {
+    const result = await chrome.storage.sync.get('session_data');
+    if (!result.session_data) return [];
+    const sessionData = JSON.parse(await this.decompressData(result.session_data));
+    return Array.isArray(sessionData?.accounts) ? sessionData.accounts : [];
+  }
+
+  async saveSessionToSync(keepOtherAccounts: boolean = false): Promise<void> {
     const options = await this.getSyncOptions();
     if (!options.enabled || !options.session) {
       return;
@@ -715,8 +744,12 @@ export class SyncService {
 
       if (filteredAccounts.length === 0) return;
 
+      const otherAccounts = keepOtherAccounts
+        ? (await this.getSyncedSessionAccounts()).filter(acc => !filteredAccounts.some(own => own.username === acc.username))
+        : [];
+
       const sessionData: SessionSyncData = {
-        accounts: filteredAccounts,
+        accounts: [...filteredAccounts, ...otherAccounts],
         currentAccount: result.currentAccount || '',
         settings: {
           hideUserInfo: result.hide_user_info || false,
@@ -749,8 +782,6 @@ export class SyncService {
         `reverse_aliases_${username}`,
         `total_count_${username}`,
       ]);
-      await this.clearSessionCache(`addresses_${username}`);
-      await this.clearSessionCache(`reverse_aliases_${username}`);
 
       const result = await chrome.storage.sync.get('session_data');
       if (!result.session_data) return;
@@ -926,10 +957,9 @@ export class SyncService {
 
           const localResult = await chrome.storage.local.get(accountKey);
           const localAddresses = localResult[accountKey] || [];
-          const mergedAddresses = await this.mergeAddresses(localAddresses, syncAddresses);
+          const mergedAddresses = pruneTombstones(await this.mergeAddresses(localAddresses, syncAddresses));
 
           await chrome.storage.local.set({ [accountKey]: mergedAddresses });
-          await this.saveToSessionCache(accountKey, mergedAddresses);
 
           const localData = await chrome.storage.local.get('user_data');
           if (localData.user_data?.stats?.addresses_generated) {
@@ -951,11 +981,6 @@ export class SyncService {
             }
           }
 
-          chrome.runtime.sendMessage({ action: 'syncAddressesUpdated', addresses: mergedAddresses }).catch((err: unknown) => {
-            const msg = errorMessage(err);
-            if (!msg.includes('Receiving end does not exist')) console.error('Message send failed:', msg);
-          });
-
           parts.push(`${mergedAddresses.length} addresses`);
         }
       }
@@ -975,15 +1000,9 @@ export class SyncService {
 
           const localResult = await chrome.storage.local.get(aliasKey);
           const localAliases = localResult[aliasKey] || [];
-          const mergedAliases = await this.mergeReverseAliases(localAliases, syncAliases);
+          const mergedAliases = pruneTombstones(await this.mergeReverseAliases(localAliases, syncAliases));
 
           await chrome.storage.local.set({ [aliasKey]: mergedAliases });
-          await this.saveToSessionCache(aliasKey, mergedAliases);
-
-          chrome.runtime.sendMessage({ action: 'syncReverseAliasesUpdated', reverseAliases: mergedAliases }).catch((err: unknown) => {
-            const msg = errorMessage(err);
-            if (!msg.includes('Receiving end does not exist')) console.error('Message send failed:', msg);
-          });
 
           parts.push(`${mergedAliases.length} send addresses`);
         }
@@ -1049,27 +1068,6 @@ export class SyncService {
     }
   }
 
-  async getSyncedTotalCount(): Promise<number | null> {
-    const syncEnabled = await this.isSyncEnabled();
-    if (!syncEnabled) {
-      return null;
-    }
-
-    try {
-      const username = await this.getCurrentUsername();
-      if (!username) {
-        return null;
-      }
-
-      const countKey = `total_count_${username}`;
-      const syncResult = await chrome.storage.sync.get(countKey);
-      return syncResult[countKey] || null;
-    } catch (error) {
-      console.error('Error getting synced count:', error);
-      return null;
-    }
-  }
-
   async getSyncStats(): Promise<{
     enabled: boolean;
     lastSync: number | null;
@@ -1103,19 +1101,6 @@ export class SyncService {
       };
     }
   }
-
-  async clearSyncData(): Promise<void> {
-    const allKeys = await chrome.storage.sync.get();
-    for (const key of Object.keys(allKeys)) {
-      if (key.startsWith('addresses_') || key.startsWith('reverse_aliases_')) {
-        await this.clearSessionCache(key);
-      }
-    }
-
-    await chrome.storage.sync.clear();
-    await chrome.storage.local.remove([
-      SyncService.SYNC_OPTIONS_KEY,
-      SyncService.SYNC_ENABLED_KEY,
-    ]);
-  }
 }
+
+export const syncService = new SyncService();

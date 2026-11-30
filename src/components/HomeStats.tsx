@@ -1,13 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { MdContentCopy } from 'react-icons/md'
 import { computeStats, StatAddress, StatAlias, StatRange } from '../utils/stats'
 import {
   Card,
-  CardLabel,
-  LatestRow,
-  LatestValue,
-  LatestMeta,
-  EmptyHint,
   Headline,
   HeadlineNumber,
   HeadlineText,
@@ -31,10 +25,6 @@ interface HomeStatsProps {
   addresses: StatAddress[]
   aliases: StatAlias[]
   accountTotal?: number
-  copyToClipboard: (text: string, event?: MouseEvent) => void
-  formatTime: (timestamp: number) => string
-  showStats?: boolean
-  showLatest?: boolean
 }
 
 const RANGES: Array<{ value: StatRange; label: string }> = [
@@ -50,7 +40,7 @@ const previousNoun = (range: StatRange) => (range === 7 ? 'vs week before' : 'vs
 const sinceLabel = (timestamp: number | null) =>
   timestamp === null ? 'so far' : `since ${new Intl.DateTimeFormat(undefined, { month: 'short', year: 'numeric' }).format(new Date(timestamp))}`
 
-export const HomeStats: React.FC<HomeStatsProps> = ({ addresses, aliases, accountTotal, copyToClipboard, formatTime, showStats = true, showLatest = true }) => {
+export const HomeStats: React.FC<HomeStatsProps> = ({ addresses, aliases, accountTotal }) => {
   const [range, setRange] = useState<StatRange>(7)
 
   useEffect(() => {
@@ -68,12 +58,6 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ addresses, aliases, accoun
 
   const stats = useMemo(() => computeStats(addresses, aliases, range), [addresses, aliases, range])
 
-  const latest = useMemo(() => {
-    const pick = (list: StatAddress[]) =>
-      list.reduce<StatAddress | null>((best, a) => (!best || a.timestamp > best.timestamp ? a : best), null)
-    return pick(addresses.filter(a => a.source !== 'import')) || pick(addresses)
-  }, [addresses])
-
   const max = Math.max(1, ...stats.series.map(p => p.count))
   const dense = stats.series.length > 12
   const delta = stats.inRange - stats.inPreviousRange
@@ -83,28 +67,6 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ addresses, aliases, accoun
 
   return (
     <>
-      {showLatest && (
-      <Card aria-label="Latest address">
-        <CardLabel>Latest</CardLabel>
-        {latest ? (
-          <LatestRow
-            onClick={(e) => copyToClipboard(`${latest.value}@duck.com`, e.nativeEvent)}
-            aria-label={`Copy ${latest.value}@duck.com`}
-            title="Copy to clipboard"
-          >
-            <div>
-              <LatestValue>{latest.value}@duck.com</LatestValue>
-              <LatestMeta>{formatTime(latest.timestamp)}</LatestMeta>
-            </div>
-            <MdContentCopy size={16} />
-          </LatestRow>
-        ) : (
-          <EmptyHint>Your first address will show up here.</EmptyHint>
-        )}
-      </Card>
-      )}
-
-      {showStats && (
       <Card aria-label="Statistics">
         <Headline>
           <HeadlineNumber>{stats.total}</HeadlineNumber>
@@ -180,7 +142,6 @@ export const HomeStats: React.FC<HomeStatsProps> = ({ addresses, aliases, accoun
           </TagRow>
         )}
       </Card>
-      )}
     </>
   )
 }

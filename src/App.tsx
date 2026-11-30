@@ -10,9 +10,11 @@ import { MyAccount } from './pages/MyAccount'
 import { Header } from './components/Header'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { theme } from './theme'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 
 const APP_VERSION = __APP_VERSION__
+
+type OpenPage = 'about' | 'myAccount' | 'changelog'
 
 const GlobalStyle = createGlobalStyle`
   @keyframes fadeIn {
@@ -106,14 +108,28 @@ const Container = styled.div<{ $compact: boolean }>`
   --qw-item-pad-top: ${props => props.$compact ? '2px' : '8px'};
   --qw-item-header-pad: ${props => props.$compact ? '3px 10px' : '8px 10px'};
   --qw-text-size: ${props => props.$compact ? '13px' : '14px'};
-  --qw-time-mt: ${props => props.$compact ? '-4px' : '2px'};
-  --qw-tags-pad: ${props => props.$compact ? '2px 8px' : '4px 8px'};
+  --qw-time-mt: ${props => props.$compact ? '0' : '2px'};
+  --qw-tags-pad: ${props => props.$compact ? '0' : '4px 8px'};
+  --qw-meta-dir: ${props => props.$compact ? 'row' : 'column'};
+  --qw-meta-align: ${props => props.$compact ? 'center' : 'stretch'};
+  --qw-meta-gap: ${props => props.$compact ? '6px' : '0'};
+  --qw-ctl-pad: ${props => props.$compact ? '7px 10px' : '10px 14px'};
+  --qw-ctl-pad-input: ${props => props.$compact ? '7px 10px 7px 34px' : '10px 12px 10px 38px'};
+  --qw-search-mb: ${props => props.$compact ? '10px' : '16px'};
+  --qw-filters-mb: ${props => props.$compact ? '8px' : '12px'};
+  --qw-grid-gap: ${props => props.$compact ? '6px' : '8px'};
+  --qw-grid-pt: ${props => props.$compact ? '8px' : '12px'};
+  --qw-cell-pad: ${props => props.$compact ? '6px 8px' : '8px 10px'};
+  --qw-cell-value: ${props => props.$compact ? '15px' : '17px'};
+  --qw-tagrow-mt: ${props => props.$compact ? '8px' : '12px'};
+  --qw-barlabels-mb: ${props => props.$compact ? '6px' : '10px'};
   --qw-notes-pad: ${props => props.$compact ? '2px 8px 0' : '6px 8px 2px'};
   --qw-notes-size: ${props => props.$compact ? '12px' : '13px'};
 `
 
 export const App = () => {
-  const { darkMode, userData, compactMode } = useApp()
+  const { darkMode, userData, compactMode, currentAccount } = useApp()
+  const hadUserRef = useRef(false)
   const [currentPage, setCurrentPage] = useState('login')
   const [tempUsername, setTempUsername] = useState('')
   const [showSettings, setShowSettings] = useState(false)
@@ -131,6 +147,7 @@ export const App = () => {
       'addingAccount',
       'lastVersion',
       'showSettings',
+      'openPage',
       'auto_login_account',
       'auto_login_error'
     ], (result) => {
@@ -143,8 +160,11 @@ export const App = () => {
       if (result.addingAccount) {
         setAddingAccount(true)
       }
-      if (result.showSettings !== undefined) {
-        setShowSettings(result.showSettings)
+      if (userData) {
+        setShowSettings(!!result.showSettings)
+        setShowAbout(!result.showSettings && result.openPage === 'about')
+        setShowMyAccount(!result.showSettings && result.openPage === 'myAccount')
+        setShowChangelog(!result.showSettings && result.openPage === 'changelog')
       }
       if (result.auto_login_account) {
         setAutoLoginAccount(result.auto_login_account)
@@ -157,10 +177,17 @@ export const App = () => {
       }
       if (userData && result.lastVersion !== APP_VERSION) {
         setShowChangelog(true)
-        chrome.storage.local.set({ lastVersion: APP_VERSION })
+        setShowSettings(false)
+        setShowAbout(false)
+        setShowMyAccount(false)
+        chrome.storage.local.set({ lastVersion: APP_VERSION, showSettings: false, openPage: 'changelog' })
       }
     })
   }, [userData])
+
+  useEffect(() => {
+    chrome.storage.local.remove('show_stats')
+  }, [])
 
   useEffect(() => {
     const handleAutoLogin = (changes: { [key: string]: chrome.storage.StorageChange }, areaName: string) => {
@@ -179,7 +206,12 @@ export const App = () => {
   }, [])
 
   useEffect(() => {
-    if (!userData) {
+    if (userData) {
+      hadUserRef.current = true
+      return
+    }
+    if (hadUserRef.current) {
+      hadUserRef.current = false
       setCurrentPage('login')
       setTempUsername('')
       setShowSettings(false)
@@ -191,7 +223,9 @@ export const App = () => {
         'loginState',
         'tempUsername',
         'addingAccount',
-        'otp_verification_in_progress'
+        'otp_verification_in_progress',
+        'showSettings',
+        'openPage'
       ])
     }
   }, [userData])
@@ -214,10 +248,19 @@ export const App = () => {
     chrome.storage.local.remove(['loginState', 'tempUsername'])
   }
 
+  const rememberPage = (page: OpenPage | null) => {
+    if (page) {
+      chrome.storage.local.set({ openPage: page })
+    } else {
+      chrome.storage.local.remove('openPage')
+    }
+  }
+
   const toggleSettings = () => {
     const newShowSettings = !showSettings
     setShowSettings(newShowSettings)
     chrome.storage.local.set({ showSettings: newShowSettings })
+    rememberPage(null)
     if (newShowSettings) {
       setShowChangelog(false)
       setShowAbout(false)
@@ -228,6 +271,7 @@ export const App = () => {
   const toggleChangelog = () => {
     const newShowChangelog = !showChangelog
     setShowChangelog(newShowChangelog)
+    rememberPage(newShowChangelog ? 'changelog' : null)
     if (newShowChangelog) {
       setShowSettings(false)
       setShowAbout(false)
@@ -239,6 +283,7 @@ export const App = () => {
   const toggleAbout = () => {
     const newShowAbout = !showAbout
     setShowAbout(newShowAbout)
+    rememberPage(newShowAbout ? 'about' : null)
     if (newShowAbout) {
       setShowSettings(false)
       setShowChangelog(false)
@@ -250,6 +295,7 @@ export const App = () => {
   const toggleMyAccount = () => {
     const newShowMyAccount = !showMyAccount
     setShowMyAccount(newShowMyAccount)
+    rememberPage(newShowMyAccount ? 'myAccount' : null)
     if (newShowMyAccount) {
       setShowSettings(false)
       setShowChangelog(false)
@@ -264,6 +310,8 @@ export const App = () => {
     setShowSettings(false)
     setShowChangelog(false)
     setShowMyAccount(false)
+    setShowAbout(false)
+    rememberPage(null)
     chrome.storage.local.set({ showSettings: false, addingAccount: true, loginState: 'login' })
   }
   
@@ -320,6 +368,8 @@ export const App = () => {
             onSuccess={() => {
               if (addingAccount) {
                 handleCancelAddAccount()
+              } else {
+                resetLoginState()
               }
               setShowSettings(false)
               setShowChangelog(false)
@@ -332,7 +382,7 @@ export const App = () => {
     }
 
     if (userData && !addingAccount) {
-      return <Dashboard />
+      return <Dashboard key={currentAccount || ''} />
     }
 
     return null

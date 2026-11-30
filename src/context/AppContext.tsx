@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react'
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react'
 import { DuckService } from '../services/DuckService'
-import { SyncService } from '../services/SyncService'
+import { syncService } from '../services/SyncService'
 import { UserData } from '../types'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 
@@ -21,17 +21,16 @@ interface AppContextType {
   setCompactMode: (enabled: boolean) => void;
   userData: UserData | null;
   setUserData: (data: UserData | null) => void;
+  ready: boolean;
   logout: () => Promise<void>;
   accounts: Account[];
   currentAccount: string | null;
   switchAccount: (username: string) => Promise<void>;
-  removeAccount: (username: string) => Promise<void>;
   deleteCurrentAccount: () => Promise<{ status: 'success' | 'error'; loggedOut?: boolean; message?: string }>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined)
 const duckService = new DuckService()
-const syncService = new SyncService()
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }: { children: React.ReactNode }) => {
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
@@ -54,6 +53,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [userData, setUserData] = useState<UserData | null>(null)
   const [accounts, setAccounts] = useState<Account[]>([])
   const [currentAccount, setCurrentAccount] = useState<string | null>(null)
+  const [ready, setReady] = useState(false)
+  const knownAccountsRef = useRef<Set<string> | null>(null)
 
   const darkMode = themeMode === 'dark' || (themeMode === 'system' && systemIsDark)
 
@@ -112,29 +113,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setUserData(account.userData)
         }
       } else {
-        duckService.getUserData().then(data => {
-          if (data) {
-            setUserData(data)
-            if (data.user && data.user.username) {
-              const newAccount: Account = {
-                userData: data,
-                username: data.user.username,
-                lastUsed: Date.now()
-              }
-              setAccounts([newAccount])
-              setCurrentAccount(data.user.username)
-              chrome.storage.local.set({
-                accounts: [newAccount],
-                currentAccount: data.user.username
-              })
-            }
-          }
-        })
+        const data = await duckService.getUserData()
+        if (data) {
+          setUserData(data)
+        }
       }
+      setReady(true)
     }
-    
+
     loadAccounts()
   }, [])
+
+  useEffect(() => {
+    if (!ready || currentAccount || !userData?.user?.username) return
+    const username = userData.user.username
+    const newAccount: Account = { userData, username, lastUsed: Date.now() }
+    const updatedAccounts = [...accounts.filter(acc => acc.username !== username), newAccount]
+    setAccounts(updatedAccounts)
+    setCurrentAccount(username)
+    chrome.storage.local.set({ accounts: updatedAccounts, currentAccount: username })
+  }, [ready, userData, currentAccount, accounts])
+
+  useEffect(() => {
+    if (!ready) return
+    const usernames = accounts.map(acc => acc.username)
+    const known = knownAccountsRef.current
+    knownAccountsRef.current = new Set(usernames)
+    if (known && usernames.some(username => !known.has(username))) {
+      syncService.syncSessionIfEnabled()
+    }
+  }, [ready, accounts])
 
   useEffect(() => {
     const handleStorageChange = (changes: { [key: string]: chrome.storage.StorageChange }, areaName: string) => {
@@ -230,7 +238,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           'access_token',
           'otp_verification_in_progress',
           'addingAccount',
-          'tempUsername'
+          'tempUsername',
+          'openPage'
         ])
         await chrome.storage.local.set({ loginState: 'login' })
         setCurrentAccount(null)
@@ -245,7 +254,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'access_token',
         'otp_verification_in_progress',
         'addingAccount',
-        'tempUsername'
+        'tempUsername',
+        'openPage'
       ])
       await chrome.storage.local.set({ loginState: 'login' })
       setUserData(null)
@@ -315,16 +325,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }
 
-  const removeAccount = async (username: string) => {
-    if (username === currentAccount) {
-      return
-    }
-
-    const updatedAccounts = accounts.filter(acc => acc.username !== username)
-    setAccounts(updatedAccounts)
-    await chrome.storage.local.set({ accounts: updatedAccounts })
-  }
-
   const deleteCurrentAccount = async () => {
     if (!currentAccount) {
       return { status: 'error' as const, message: 'No account is currently selected' }
@@ -358,13 +358,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       toggleDarkMode, 
       compactMode,
       setCompactMode,
-      userData, 
-      setUserData, 
+      userData,
+      setUserData,
+      ready,
       logout,
       accounts,
       currentAccount,
       switchAccount,
-      removeAccount,
       deleteCurrentAccount
     }}>
       {children}

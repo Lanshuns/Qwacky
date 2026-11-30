@@ -25,7 +25,7 @@ const latestAlias = (userName: string, cb: (alias: string | undefined) => void) 
   const key = `addresses_${userName}`;
   chrome.storage.local.get(key, (result) => {
     if (chrome.runtime.lastError) { cb(undefined); return; }
-    const value = result[key]?.[0]?.value;
+    const value = result[key]?.find((a: { deleted?: boolean }) => !a.deleted)?.value;
     cb(typeof value === 'string' && value ? value : undefined);
   });
 };

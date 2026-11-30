@@ -34,7 +34,7 @@ export const Title = styled.h1`
   font-size: 22px;
   font-weight: 700;
   margin: 0;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   letter-spacing: -0.3px;
 `
 
@@ -49,13 +49,9 @@ export const IconsSection = styled.div`
   gap: 8px;
 `
 
-export const IconButton = styled(BaseIconButton)`
-  &.logout {
-    color: ${props => props.theme.error};
-  }
-`
+export const IconButton = BaseIconButton
 
-export const BaseDropdown = styled.div`
+const BaseDropdown = styled.div`
   position: relative;
   display: inline-block;
 `
@@ -78,13 +74,14 @@ export const DropdownContent = styled.div<{ isOpen: boolean }>`
   border: 1px solid ${props => props.theme.border};
 `
 
-export const DropdownItem = styled.div<{ active?: boolean; current?: boolean; logout?: boolean }>`
-  color: ${props => {
-    if (props.logout) return props.theme.error;
-    if (props.current) return props.theme.primary;
-    return props.active ? props.theme.primary : props.theme.text;
-  }};
+export const DropdownItem = styled.button<{ logout?: boolean }>`
+  color: ${props => props.logout ? props.theme.error : props.theme.text};
+  width: 100%;
   padding: 10px 16px;
+  background: none;
+  border: none;
+  font: inherit;
+  text-align: left;
   text-decoration: none;
   display: flex;
   align-items: center;
@@ -95,7 +92,9 @@ export const DropdownItem = styled.div<{ active?: boolean; current?: boolean; lo
   transition: all 0.15s ease;
   border-left: 3px solid transparent;
 
-  &:hover {
+  &:hover,
+  &:focus-visible {
+    outline: none;
     background: ${props => props.logout ? `${props.theme.error}10` : `${props.theme.primary}10`};
     border-left-color: ${props => props.logout ? props.theme.error : props.theme.primary};
   }
@@ -118,15 +117,6 @@ export const AccountItem = styled(DropdownItem)`
   padding: 8px 16px;
   font-size: 14px;
 
-  &.current {
-    color: ${props => props.theme.primary};
-    font-weight: 500;
-
-    svg {
-      color: ${props => props.theme.primary};
-    }
-  }
-
   .username {
     flex: 1;
     white-space: nowrap;
@@ -140,12 +130,12 @@ export const CurrentAccountItem = styled.div`
   display: flex;
   align-items: center;
   gap: 8px;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   font-size: 14px;
   font-weight: 500;
 
   svg {
-    color: ${props => props.theme.primary};
+    color: ${props => props.theme.primaryText};
   }
 
   .username {
@@ -157,9 +147,12 @@ export const CurrentAccountItem = styled.div`
 
   .edit-icon {
     cursor: pointer;
-    padding: 8px;
+    padding: 5px;
+    margin: -5px 0;
+    border: none;
+    background: none;
     border-radius: 6px;
-    color: ${props => props.theme.primary};
+    color: ${props => props.theme.primaryText};
     min-width: 32px;
     min-height: 32px;
     display: flex;
@@ -168,6 +161,11 @@ export const CurrentAccountItem = styled.div`
 
     &:hover {
       background-color: ${props => props.theme.hover};
+    }
+
+    &:focus-visible {
+      outline: 2px solid ${props => props.theme.borderFocus};
+      outline-offset: 1px;
     }
   }
 `
@@ -201,12 +199,6 @@ export const NicknameDialogTitle = styled.h3`
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.2px;
-`
-
-export const NicknameDialogSubtitle = styled.div`
-  color: ${props => props.theme.textSecondary};
-  font-size: 13px;
-  margin-bottom: 16px;
 `
 
 export const NicknameInput = styled.input`
@@ -249,6 +241,16 @@ export const NicknameButton = styled.button<{ primary?: boolean }>`
   gap: 6px;
   transition: all 0.15s ease;
 
+  &:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.borderFocus};
+    outline-offset: 1px;
+  }
+
   ${props => props.primary ? `
     background: ${props.theme.primary};
     color: ${props.theme.textOnPrimary};
@@ -267,21 +269,21 @@ export const NicknameButton = styled.button<{ primary?: boolean }>`
   `}
 `
 
-export const Avatar = styled.span<{ color: string; size?: number }>`
+export const Avatar = styled.span<{ $color: string; $size?: number }>`
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: ${props => props.size || 28}px;
-  height: ${props => props.size || 28}px;
+  width: ${props => props.$size || 28}px;
+  height: ${props => props.$size || 28}px;
   border-radius: 50%;
-  font-size: ${props => Math.round((props.size || 28) * 0.46)}px;
+  font-size: ${props => Math.round((props.$size || 28) * 0.46)}px;
   font-weight: 700;
   line-height: 1;
   text-transform: uppercase;
-  color: ${props => props.color};
-  background: ${props => props.color}22;
-  border: 1.5px solid ${props => props.color}66;
+  color: ${props => props.$color};
+  background: ${props => props.$color}22;
+  border: 1.5px solid ${props => props.$color}66;
 `
 
 export const AvatarButton = styled.button`
@@ -308,17 +310,38 @@ export const AvatarButton = styled.button`
 export const ColorRow = styled.div`
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 16px 10px;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 20px;
 `
 
-export const ColorSwatch = styled.button<{ color: string; selected?: boolean }>`
-  width: 18px;
-  height: 18px;
+export const DialogFieldLabel = styled.div`
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: ${props => props.theme.textSecondary};
+`
+
+export const DialogAccountRow = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+  font-size: 13px;
+  color: ${props => props.theme.textSecondary};
+
+  strong {
+    color: ${props => props.theme.text};
+  }
+`
+
+export const ColorSwatch = styled.button<{ $color: string; $selected?: boolean }>`
+  width: 24px;
+  height: 24px;
   padding: 0;
   border-radius: 50%;
-  border: 2px solid ${props => props.selected ? props.theme.text : 'transparent'};
-  background: ${props => props.color};
+  border: 2px solid ${props => props.$selected ? props.theme.text : 'transparent'};
+  background: ${props => props.$color};
   box-shadow: 0 0 0 1px ${props => props.theme.surfaceElevated};
   cursor: pointer;
   transition: transform 0.1s ease;

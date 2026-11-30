@@ -24,6 +24,7 @@ declare module 'styled-components' {
     borderLight: string
     borderFocus: string
     textOnPrimary: string
+    primaryText: string
   }
 }
 
@@ -36,7 +37,7 @@ export const theme = {
     surface: '#F7F7F7',
     text: '#222222',
     textSecondary: '#555555',
-    textTertiary: '#888888',
+    textTertiary: '#6F6F6F',
     border: '#E6E6E6',
     hover: '#F0F0F0',
     inputBackground: '#FFFFFF',
@@ -50,7 +51,8 @@ export const theme = {
     shadowGlow: '0 0 20px rgba(255,159,25,0.3), 0 4px 12px rgba(255,159,25,0.2)',
     borderLight: '#F0F0F0',
     borderFocus: 'rgba(255,159,25,0.4)',
-    textOnPrimary: '#1C1C1C'
+    textOnPrimary: '#1C1C1C',
+    primaryText: '#A85800'
   },
   dark: {
     primary: '#ff9f19',
@@ -60,7 +62,7 @@ export const theme = {
     surface: '#2D2D2D',
     text: '#FFFFFF',
     textSecondary: '#BBBBBB',
-    textTertiary: '#888888',
+    textTertiary: '#9A9A9A',
     border: '#3D3D3D',
     hover: '#333333',
     inputBackground: '#2D2D2D',
@@ -74,6 +76,7 @@ export const theme = {
     shadowGlow: '0 0 20px rgba(255,159,25,0.25), 0 4px 12px rgba(255,159,25,0.15)',
     borderLight: '#333333',
     borderFocus: 'rgba(255,159,25,0.5)',
-    textOnPrimary: '#1C1C1C'
+    textOnPrimary: '#1C1C1C',
+    primaryText: '#ff9f19'
   }
 }

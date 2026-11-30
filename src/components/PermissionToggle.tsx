@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { usePermissions, PERMISSIONS } from '../context/PermissionContext'
-import { ConfirmDialog } from './ConfirmDialog'
 import Markdown from 'react-markdown'
+import { InfoHint } from './InfoHint'
 import {
   ToggleContainer,
   ToggleHeader,
@@ -12,20 +12,13 @@ import {
   ToggleDescription,
   BrowserSpecificInfo,
   StatusMessage,
-  InfoIcon,
-  Tooltip,
-  InfoIconContainer,
-  LinkText,
-  NoticeContainer,
-  NoticeParagraph
+  LinkText
 } from '../styles/ui.styles'
 
 declare const browser: typeof chrome
 const api = typeof browser !== 'undefined' ? browser : chrome
 
 const isFirefox = navigator.userAgent.toLowerCase().includes('firefox')
-
-const CHROME_PERMISSION_NOTICE_SEEN = 'chromePermissionNoticeSeen'
 
 interface PermissionToggleProps {
   name: string
@@ -43,13 +36,7 @@ export const PermissionToggle: React.FC<PermissionToggleProps> = ({
   disabled = false
 }) => {
   const [status, setStatus] = useState<{ message: string; type: 'info' | 'error' | 'success' } | null>(null)
-  const [showPermissionsNotice, setShowPermissionsNotice] = useState(false)
-  const [showChromeNotice, setShowChromeNotice] = useState(false)
-  const [chromeNoticeSeen, setChromeNoticeSeen] = useState(false)
-  const { requestPermissions, removePermissions, checkPermission } = usePermissions()
-  const [tooltipVisible, setTooltipVisible] = useState(false);
-  const tooltipTimeoutRef = useRef<number | null>(null);
-  const reloadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { requestPermissions, removePermissions } = usePermissions()
 
   const permissionType = Object.entries(PERMISSIONS).find(
     ([_, permission]) => permission.name === name
@@ -63,44 +50,6 @@ export const PermissionToggle: React.FC<PermissionToggleProps> = ({
       : PERMISSIONS[permissionType].browserSpecificInfo?.chrome
     : undefined;
 
-  const showTooltip = () => {
-    if (tooltipTimeoutRef.current) {
-      window.clearTimeout(tooltipTimeoutRef.current);
-      tooltipTimeoutRef.current = null;
-    }
-    setTooltipVisible(true);
-  };
-
-  const hideTooltip = () => {
-    tooltipTimeoutRef.current = window.setTimeout(() => {
-      setTooltipVisible(false);
-    }, 2000);
-  };
-
-  useEffect(() => {
-    return () => {
-      if (tooltipTimeoutRef.current) {
-        window.clearTimeout(tooltipTimeoutRef.current);
-      }
-      if (reloadTimeoutRef.current) clearTimeout(reloadTimeoutRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isFirefox) {
-      const checkChromeNoticeSeen = async () => {
-        try {
-          const result = await api.storage.local.get(CHROME_PERMISSION_NOTICE_SEEN)
-          setChromeNoticeSeen(Boolean(result[CHROME_PERMISSION_NOTICE_SEEN]))
-        } catch (err) {
-          console.error('Error checking Chrome notice status:', err)
-        }
-      }
-
-      checkChromeNoticeSeen()
-    }
-  }, [])
-
   useEffect(() => {
     if (status) {
       const timer = setTimeout(() => setStatus(null), 3000)
@@ -108,62 +57,26 @@ export const PermissionToggle: React.FC<PermissionToggleProps> = ({
     }
   }, [status])
 
-  const handleNoticeDone = useCallback(async () => {
-    setShowPermissionsNotice(false)
-    try {
-      await requestPermissions('contextMenuFeatures')
-    } catch (error) {
-      console.error('Error requesting permissions:', error)
-    }
-  }, [requestPermissions])
-
-  const handleChromeNoticeDone = useCallback(async () => {
-    setShowChromeNotice(false)
-    try {
-      await api.storage.local.set({ [CHROME_PERMISSION_NOTICE_SEEN]: true })
-      setChromeNoticeSeen(true)
-
-      await requestPermissions('contextMenuFeatures')
-    } catch (error) {
-      console.error('Error handling Chrome notice:', error)
-    }
-  }, [requestPermissions])
-
   const handleToggle = useCallback(async (newState: boolean) => {
     if (disabled || isRequired) return
 
     try {
       if (newState) {
-        const hasPermission = await checkPermission('contextMenuFeatures')
-        if (!hasPermission) {
-          if (isFirefox) {
-            setShowPermissionsNotice(true)
-            return
-          } else {
-            if (!chromeNoticeSeen) {
-              setShowChromeNotice(true)
-              return
-            }
-            const granted = await requestPermissions('contextMenuFeatures')
-            if (!granted) {
-              setStatus({ message: 'Permission request was denied', type: 'error' })
-              onChange(false)
-              return
-            }
-          }
+        api.storage.local.set({ autofillPending: Date.now() })
+        const granted = await requestPermissions('contextMenuFeatures')
+        if (!granted) {
+          api.storage.local.remove('autofillPending')
+          setStatus({ message: 'Permission request was denied', type: 'error' })
+          onChange(false)
+          return
         }
         const response = await api.runtime.sendMessage({
           action: 'toggleFeature',
           enabled: true
         })
         if (response?.success) {
-          setStatus({ message: 'Reloading to apply changes...', type: 'success' })
+          setStatus({ message: `${name} enabled`, type: 'success' })
           onChange(true)
-
-          if (reloadTimeoutRef.current) clearTimeout(reloadTimeoutRef.current)
-          reloadTimeoutRef.current = setTimeout(() => {
-            api.runtime.sendMessage({ action: 'reload-extension' })
-          }, 1500)
         } else {
           setStatus({
             message: response?.reason === 'unsupported'
@@ -180,14 +93,9 @@ export const PermissionToggle: React.FC<PermissionToggleProps> = ({
           enabled: false
         })
         if (response?.success) {
-          setStatus({ message: 'Reloading to apply changes...', type: 'success' })
           await removePermissions('contextMenuFeatures')
+          setStatus({ message: `${name} disabled`, type: 'success' })
           onChange(false)
-
-          if (reloadTimeoutRef.current) clearTimeout(reloadTimeoutRef.current)
-          reloadTimeoutRef.current = setTimeout(() => {
-            api.runtime.sendMessage({ action: 'reload-extension' })
-          }, 1500)
         } else {
           setStatus({ message: 'Failed to disable feature', type: 'error' })
           onChange(true)
@@ -198,32 +106,7 @@ export const PermissionToggle: React.FC<PermissionToggleProps> = ({
       setStatus({ message: 'An error occurred', type: 'error' })
       onChange(!newState)
     }
-  }, [name, disabled, onChange, removePermissions, checkPermission, requestPermissions, chromeNoticeSeen, isRequired])
-
-  const FirefoxPermissionNotice = () => (
-    <NoticeContainer>
-      <NoticeParagraph>To enable this feature:</NoticeParagraph>
-      <NoticeParagraph>1. Firefox will show a permissions request - click 'Allow'</NoticeParagraph>
-      <NoticeParagraph>2. Return to the extension and toggle the feature again</NoticeParagraph>
-      <NoticeParagraph>You can disable this feature anytime later.</NoticeParagraph>
-    </NoticeContainer>
-  );
-
-  const ChromePermissionNotice = () => (
-    <NoticeContainer>
-      <NoticeParagraph>Chrome handles permissions differently than Firefox.</NoticeParagraph>
-      <NoticeParagraph>To enable this feature, Chrome will show a permission request once. After clicking 'Done', a permissions dialog may appear.</NoticeParagraph>
-      <NoticeParagraph>If you see a permissions dialog, click 'Allow' then return to the extension and toggle the feature again.</NoticeParagraph>
-      <NoticeParagraph>For more details, see: <LinkText
-          href="https://github.com/Lanshuns/Qwacky/blob/main/PRIVACY.md#permissions"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Browser-Specific Permission Handling and Limitations
-        </LinkText>
-      </NoticeParagraph>
-    </NoticeContainer>
-  );
+  }, [name, disabled, onChange, removePermissions, requestPermissions, isRequired])
 
   return (
     <ToggleContainer disabled={disabled && !isRequired}>
@@ -240,30 +123,16 @@ export const PermissionToggle: React.FC<PermissionToggleProps> = ({
         <ToggleTitle>
           {name}
           {!isFirefox && name === "Autofill" && (
-            <InfoIconContainer
-              onMouseEnter={showTooltip}
-              onMouseLeave={hideTooltip}
-              onClick={showTooltip}
-            >
-              <InfoIcon size={16} />
-              <Tooltip
-                style={{
-                  opacity: tooltipVisible ? 1 : 0,
-                  visibility: tooltipVisible ? 'visible' : 'hidden'
-                }}
-                onMouseEnter={showTooltip}
-                onMouseLeave={hideTooltip}
+            <InfoHint label="About Autofill permissions">
+              Your browser asks for these permissions only once.{' '}
+              <LinkText
+                href="https://github.com/Lanshuns/Qwacky/blob/main/PRIVACY.md#permissions"
+                target="_blank"
+                rel="noopener noreferrer"
               >
-                Browser additional permissions request will only appear once if not already granted.{' '}
-                <LinkText
-                  href="https://github.com/Lanshuns/Qwacky/blob/main/PRIVACY.md#permissions"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Read More
-                </LinkText>
-              </Tooltip>
-            </InfoIconContainer>
+                Read more
+              </LinkText>
+            </InfoHint>
           )}
         </ToggleTitle>
       </ToggleHeader>
@@ -282,24 +151,6 @@ export const PermissionToggle: React.FC<PermissionToggleProps> = ({
           {status.message}
         </StatusMessage>
       )}
-      <ConfirmDialog
-        isOpen={showPermissionsNotice}
-        title="Permissions notice"
-        message={<FirefoxPermissionNotice />}
-        confirmLabel="Done"
-        onConfirm={handleNoticeDone}
-        singleButton={true}
-        variant="info"
-      />
-      <ConfirmDialog
-        isOpen={showChromeNotice}
-        title="Permissions notice"
-        message={<ChromePermissionNotice />}
-        confirmLabel="Done"
-        onConfirm={handleChromeNoticeDone}
-        singleButton={true}
-        variant="info"
-      />
     </ToggleContainer>
   )
 }

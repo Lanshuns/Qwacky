@@ -13,7 +13,7 @@ export const Tab = styled.button<{ active?: boolean }>`
   background: none;
   border: none;
   border-bottom: 2px solid ${props => props.active ? props.theme.primary : 'transparent'};
-  color: ${props => props.active ? props.theme.primary : props.theme.textSecondary};
+  color: ${props => props.active ? props.theme.primaryText : props.theme.textSecondary};
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -24,8 +24,13 @@ export const Tab = styled.button<{ active?: boolean }>`
   transition: all 0.15s ease;
 
   &:hover {
-    color: ${props => props.active ? props.theme.primary : props.theme.text};
+    color: ${props => props.active ? props.theme.primaryText : props.theme.text};
     background: ${props => props.active ? 'transparent' : props.theme.hover};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.borderFocus};
+    outline-offset: -2px;
   }
 
   svg {

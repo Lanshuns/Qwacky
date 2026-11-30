@@ -9,6 +9,11 @@ const packageJsonPath = path.join(__dirname, '..', 'package.json');
 const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
 const version = packageJson.version;
 
+if (typeof version !== 'string' || !/^\d+(\.\d+){0,3}$/.test(version)) {
+  console.error(`Invalid version "${version}" in package.json: expected 1 to 4 dot-separated integers (e.g. 3.0.0)`);
+  process.exit(1);
+}
+
 let updatesMade = false;
 
 function updateManifestVersion(manifestPath, manifestName) {
@@ -16,7 +21,7 @@ function updateManifestVersion(manifestPath, manifestName) {
   if (manifest.version !== version) {
     manifest.version = version;
     fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
-    console.log(`✅ Updated ${manifestName} manifest to version ${version}`);
+    console.log(`Updated ${manifestName} manifest to version ${version}`);
     updatesMade = true;
   }
 }
@@ -25,7 +30,7 @@ updateManifestVersion(path.join(__dirname, '..', 'manifest.chrome.json'), 'Chrom
 updateManifestVersion(path.join(__dirname, '..', 'manifest.firefox.json'), 'Firefox');
 
 if (updatesMade) {
-  console.log('Version updates complete! 🚀');
+  console.log('Version updates complete.');
 } else {
   console.log(`No version changes needed. Current version: ${version}`);
 }

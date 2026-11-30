@@ -2,7 +2,8 @@ import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { MdFileUpload, MdArrowBack, MdDescription, MdSecurity, MdDownload, MdSync, MdRefresh, MdKeyboardArrowDown, MdPalette, MdLightMode, MdDarkMode, MdDevices } from "react-icons/md";
 import { DuckService } from "../services/DuckService";
 import { StorageService } from "../services/StorageService";
-import { SyncService, SyncOptions } from "../services/SyncService";
+import { syncService, SyncOptions } from "../services/SyncService";
+import { useTheme } from "styled-components";
 import { ImportAddressesResult } from "../services/ImportExportService";
 import { usePermissions, PERMISSIONS, ALL_PERMISSIONS } from "../context/PermissionContext";
 import { contextMenusUnsupportedOnPlatform } from "../utils/platform";
@@ -11,6 +12,7 @@ import { BackupSummary, TimeFormat } from "../types";
 import { PermissionToggle } from "../components/PermissionToggle";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Section, SectionHeader, BackButton } from "../styles/SharedStyles";
+import { InfoHint, HoverHint } from "../components/InfoHint";
 import { ToggleContainer, ToggleHeader, ToggleTitle, ToggleSwitch, ToggleInput, ToggleSlider, ToggleDescription } from "../styles/ui.styles";
 import {
   SettingsContainer,
@@ -46,6 +48,8 @@ const api = typeof browser !== 'undefined' ? browser : chrome;
 const isFirefox = navigator.userAgent.toLowerCase().includes('firefox');
 const isFirefoxPopup = isFirefox && !window.location.search.includes('popout=1');
 
+const NOT_A_BACKUP = "This isn't a Qwacky backup. To add addresses from a plain list, use Add existing addresses in the Addresses tab.";
+
 const describeAddressImport = (result: ImportAddressesResult): string => {
   if (!result.success) {
     return `Import failed: ${result.error || 'Unknown error'}`;
@@ -63,7 +67,7 @@ const describeAddressImport = (result: ImportAddressesResult): string => {
 
   const plural = result.count === 1 ? 'address' : 'addresses';
   return notes.length > 0
-    ? `Imported ${result.count} ${plural} — ${notes.join(', ')}`
+    ? `Imported ${result.count} ${plural}, ${notes.join(', ')}`
     : `Imported ${result.count} ${plural}`;
 };
 
@@ -86,11 +90,10 @@ export const Settings = ({ onBack }: SettingsProps) => {
   const importingRef = useRef(false);
   const duckService = useMemo(() => new DuckService(), []);
   const storageService = useMemo(() => new StorageService(), []);
-  const syncService = useMemo(() => new SyncService(), []);
   const [timeFormat, setTimeFormat] = useState<TimeFormat>('12h');
   const [neverSaveAddresses, setNeverSaveAddresses] = useState(false);
   const { compactMode, setCompactMode } = useApp();
-  const [showStats, setShowStats] = useState(true);
+  const theme = useTheme();
   const [showLatest, setShowLatest] = useState(true);
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [syncOptions, setSyncOptions] = useState<SyncOptions>({ enabled: false, addresses: true, reverseAliases: true, session: false, syncAccounts: [] });
@@ -98,6 +101,10 @@ export const Settings = ({ onBack }: SettingsProps) => {
   const [selectedAccounts, setSelectedAccounts] = useState<string[]>(() =>
     accounts.map(a => a.username)
   );
+
+  useEffect(() => {
+    setSelectedAccounts(prev => prev.length === 0 ? accounts.map(a => a.username) : prev);
+  }, [accounts]);
   const [accountDropdownOpen, setAccountDropdownOpen] = useState(false);
   const [syncAccountDropdownOpen, setSyncAccountDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -117,17 +124,11 @@ export const Settings = ({ onBack }: SettingsProps) => {
   useEffect(() => {
     storageService.getTimeFormat().then(setTimeFormat);
     storageService.getNeverSaveAddresses().then(setNeverSaveAddresses);
-    storageService.getShowStats().then(setShowStats);
     storageService.getShowLatest().then(setShowLatest);
   }, [storageService]);
 
   const handleCompactModeChange = (enabled: boolean) => {
     setCompactMode(enabled);
-  };
-
-  const handleShowStatsChange = async (enabled: boolean) => {
-    setShowStats(enabled);
-    await storageService.setShowStats(enabled);
   };
 
   const handleShowLatestChange = async (enabled: boolean) => {
@@ -293,8 +294,6 @@ export const Settings = ({ onBack }: SettingsProps) => {
       if (result.success) {
         const stats = await syncService.getSyncStats();
         setSyncStats(stats);
-
-        window.dispatchEvent(new Event('addressesUpdated'));
       }
     } catch (error: any) {
       console.error('Sync refresh error:', error);
@@ -457,6 +456,7 @@ export const Settings = ({ onBack }: SettingsProps) => {
   const processImport = async (text: string) => {
     if (importingRef.current) return;
     importingRef.current = true;
+    setImportResult('');
     try {
       const parsed = JSON.parse(text);
 
@@ -486,12 +486,9 @@ export const Settings = ({ onBack }: SettingsProps) => {
         return;
       }
 
-      setImportResult("Unrecognized file format");
+      setImportResult(NOT_A_BACKUP);
     } catch {
-      setLoading(prev => ({ ...prev, import: true }));
-      const result = await duckService.importAddressList(text);
-      setImportResult(describeAddressImport(result));
-      setLoading(prev => ({ ...prev, import: false }));
+      setImportResult(NOT_A_BACKUP);
     } finally {
       importingRef.current = false;
     }
@@ -519,7 +516,10 @@ export const Settings = ({ onBack }: SettingsProps) => {
   };
 
   const handlePaste = async (e: ClipboardEvent) => {
-    e.preventDefault();
+    const target = e.target as HTMLElement | null;
+    if (target && target.matches('input, textarea, [contenteditable]')) {
+      return;
+    }
 
     const items = Array.from(e.clipboardData?.items || []);
     let text = '';
@@ -542,10 +542,12 @@ export const Settings = ({ onBack }: SettingsProps) => {
       text = e.clipboardData?.getData('text/plain') || '';
     }
 
-    if (!text) {
+    const trimmed = text.trim();
+    if (!trimmed.startsWith('{')) {
       return;
     }
 
+    e.preventDefault();
     await processImport(text);
   };
 
@@ -583,50 +585,45 @@ export const Settings = ({ onBack }: SettingsProps) => {
             </ThemeOptionButton>
           ))}
         </ThemeOptionGroup>
-        <SyncOptionRow>
-          <SyncToggleSwitch>
-            <SyncToggleInput
-              type="checkbox"
-              checked={timeFormat === '24h'}
-              onChange={(e) => handleTimeFormatChange(e.target.checked)}
-            />
-            <SyncToggleSlider />
-          </SyncToggleSwitch>
-          24-hour time
-        </SyncOptionRow>
-        <SyncOptionRow>
-          <SyncToggleSwitch>
-            <SyncToggleInput
-              type="checkbox"
-              checked={compactMode}
-              onChange={(e) => handleCompactModeChange(e.target.checked)}
-            />
-            <SyncToggleSlider />
-          </SyncToggleSwitch>
-          Compact mode
-        </SyncOptionRow>
-        <SyncOptionRow>
-          <SyncToggleSwitch>
-            <SyncToggleInput
-              type="checkbox"
-              checked={showStats}
-              onChange={(e) => handleShowStatsChange(e.target.checked)}
-            />
-            <SyncToggleSlider />
-          </SyncToggleSwitch>
-          Statistics on Home
-        </SyncOptionRow>
-        <SyncOptionRow>
-          <SyncToggleSwitch>
-            <SyncToggleInput
-              type="checkbox"
-              checked={showLatest}
-              onChange={(e) => handleShowLatestChange(e.target.checked)}
-            />
-            <SyncToggleSlider />
-          </SyncToggleSwitch>
-          Latest address on Home
-        </SyncOptionRow>
+        <HoverHint text="Show times like 14:30 instead of 2:30 PM.">
+          <SyncOptionRow>
+            <SyncToggleSwitch>
+              <SyncToggleInput
+                type="checkbox"
+                checked={timeFormat === '24h'}
+                onChange={(e) => handleTimeFormatChange(e.target.checked)}
+              />
+              <SyncToggleSlider />
+            </SyncToggleSwitch>
+            24-hour time
+          </SyncOptionRow>
+        </HoverHint>
+        <HoverHint text="Less spacing everywhere, so more fits on screen.">
+          <SyncOptionRow>
+            <SyncToggleSwitch>
+              <SyncToggleInput
+                type="checkbox"
+                checked={compactMode}
+                onChange={(e) => handleCompactModeChange(e.target.checked)}
+              />
+              <SyncToggleSlider />
+            </SyncToggleSwitch>
+            Compact mode
+          </SyncOptionRow>
+        </HoverHint>
+        <HoverHint text="Show the last address you made on the Home tab, ready to copy.">
+          <SyncOptionRow>
+            <SyncToggleSwitch>
+              <SyncToggleInput
+                type="checkbox"
+                checked={showLatest}
+                onChange={(e) => handleShowLatestChange(e.target.checked)}
+              />
+              <SyncToggleSlider />
+            </SyncToggleSwitch>
+            Latest address on Home
+          </SyncOptionRow>
+        </HoverHint>
       </Section>
 
       <Section>
@@ -658,7 +655,7 @@ export const Settings = ({ onBack }: SettingsProps) => {
             <ToggleTitle>History</ToggleTitle>
           </ToggleHeader>
           <ToggleDescription>
-            Keep a list of the addresses you generate and the recipients you convert. Turn this off and new ones are only copied to the clipboard, nothing is stored.
+            Save the addresses and send addresses you make. When off, they are only copied.
           </ToggleDescription>
         </ToggleContainer>
       </Section>
@@ -681,6 +678,7 @@ export const Settings = ({ onBack }: SettingsProps) => {
             <SyncToggleSlider />
           </SyncToggleSwitch>
           Sync across devices
+          <InfoHint label="About sync">Uses your browser's own sync, through your {isFirefox ? 'Mozilla' : 'Google'} account. Qwacky has no server. Choose below what is included.</InfoHint>
         </SyncOptionRow>
 
         {syncOptions.enabled && (
@@ -748,11 +746,11 @@ export const Settings = ({ onBack }: SettingsProps) => {
                   />
                   <SyncToggleSlider />
                 </SyncToggleSwitch>
-                Session Data
-                <SyncOptionHint>(login data & settings)</SyncOptionHint>
+                Session data
+                <InfoHint label="About session data">Your login and settings, so your other devices are signed in too.</InfoHint>
               </SyncOptionRow>
               {syncOptions.session && (
-                <div style={{ marginLeft: '56px', marginTop: '4px', fontSize: '12px', color: '#ff9f19' }}>
+                <div style={{ marginLeft: '56px', marginTop: '4px', fontSize: '12px', color: theme.primaryText }}>
                   {isFirefox
                     ? 'Session data includes your access tokens. They are encrypted by Firefox during sync but stored in your Mozilla account.'
                     : 'Session data includes your access tokens. They are encrypted by Chrome during sync but stored in your Google account.'}
@@ -789,7 +787,10 @@ export const Settings = ({ onBack }: SettingsProps) => {
 
       <Section>
         <SectionHeader>
-          <h2><MdDescription size={20} style={{ marginRight: '8px' }} />Backup & restore</h2>
+          <h2>
+            <MdDescription size={20} style={{ marginRight: '8px' }} />
+            Backup & restore
+          </h2>
         </SectionHeader>
 
         <ExportButtonsContainer>
@@ -808,11 +809,6 @@ export const Settings = ({ onBack }: SettingsProps) => {
             {loading.import ? 'Importing...' : 'Import backup'}
           </BackupButton>
         </ExportButtonsContainer>
-
-        <ExportOptionHint style={{ display: 'block', marginBottom: '16px' }}>
-          Import accepts a Qwacky backup (.json), or a plain .txt list of existing
-          duck.com addresses — one per line.
-        </ExportOptionHint>
 
         <ExportOptionsContainer>
           <ExportOptionsTitle>Export options</ExportOptionsTitle>
@@ -857,19 +853,19 @@ export const Settings = ({ onBack }: SettingsProps) => {
               <SyncToggleSlider />
             </SyncToggleSwitch>
             Include session
-            <ExportOptionHint>(login data & settings)</ExportOptionHint>
+            <InfoHint label="About including the session">Adds your login and settings, so the backup can sign you in on another device. Anyone with the file can use your account, keep it private.</InfoHint>
           </ExportOptionRow>
         </ExportOptionsContainer>
 
         {importResult && (
-          <div style={{ marginTop: '16px', fontSize: '14px' }}>
+          <div role="status" style={{ marginTop: '16px', fontSize: '14px' }}>
             {importResult}
           </div>
         )}
         <HiddenFileInput
           type="file"
           ref={fileInputRef}
-          accept=".json,.txt"
+          accept=".json"
           onChange={handleImportFile}
         />
       </Section>

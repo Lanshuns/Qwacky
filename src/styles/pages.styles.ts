@@ -17,7 +17,7 @@ export const LoginMessage = styled.p`
 `
 
 export const DuckText = styled.span`
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   font-weight: 700;
 `
 
@@ -35,7 +35,7 @@ export const Suffix = styled.span`
   right: 14px;
   top: 50%;
   transform: translateY(-50%);
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   pointer-events: none;
   user-select: none;
   font-size: 15px;
@@ -62,7 +62,7 @@ export const SignupSection = styled.div`
 export const SignupLink = styled.button`
   background: none;
   border: none;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   cursor: pointer;
   text-decoration: none;
   font-size: 14px;
@@ -84,7 +84,7 @@ export const OTPContainer = styled.div`
 
 export const OTPUsername = styled.div`
   display: inline-block;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   font-weight: 600;
   font-size: 14px;
   margin-bottom: 8px;
@@ -129,7 +129,7 @@ export const OTPResendRow = styled.div`
 export const OTPResendButton = styled.button`
   background: none;
   border: none;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
@@ -159,7 +159,7 @@ export const OTPHintToggle = styled.button`
   gap: 4px;
   background: none;
   border: none;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
@@ -271,13 +271,84 @@ export const ReverseAliasConvertButton = styled.button`
   }
 `
 
+export const AddExistingPanel = styled.div`
+  margin-bottom: 16px;
+  padding: var(--qw-card-pad, 14px);
+  background: ${props => props.theme.surfaceElevated};
+  border: 1px solid ${props => props.theme.borderLight};
+  border-radius: 8px;
+`
+
+export const AddExistingTitle = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: ${props => props.theme.text};
+`
+
+export const AddExistingTextarea = styled.textarea`
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 84px;
+  padding: 10px 12px;
+  border: 1px solid ${props => props.theme.border};
+  border-radius: 8px;
+  background: ${props => props.theme.surface};
+  color: ${props => props.theme.text};
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+
+  &:focus {
+    outline: none;
+    border-color: ${props => props.theme.primary};
+  }
+
+  &::placeholder {
+    color: ${props => props.theme.textTertiary};
+  }
+`
+
+export const AddExistingActions = styled.div`
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 10px;
+`
+
+export const GhostButton = styled.button`
+  padding: 10px 14px;
+  background: transparent;
+  color: ${props => props.theme.textSecondary};
+  border: 1px solid ${props => props.theme.border};
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 13px;
+
+  &:hover {
+    color: ${props => props.theme.text};
+    border-color: ${props => props.theme.textTertiary};
+  }
+`
+
+export const AddExistingResult = styled.div<{ $ok: boolean }>`
+  margin-top: 10px;
+  font-size: 12px;
+  color: ${props => props.$ok ? props.theme.primaryText : props.theme.error};
+`
+
 export const InstructionsToggle = styled.button`
   display: flex;
   align-items: center;
   gap: 6px;
   background: none;
   border: none;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   cursor: pointer;
   font-size: 12px;
   font-weight: 600;
@@ -294,7 +365,7 @@ export const LearnMoreLink = styled.a`
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   font-size: 12px;
   font-weight: 500;
   text-decoration: none;
@@ -455,60 +526,7 @@ export const SettingsContainer = styled.div`
   padding: 16px 20px;
 `
 
-export const SyncToggleSwitch = styled.label`
-  position: relative;
-  display: inline-block;
-  width: 48px;
-  height: 24px;
-`
-
-export const SyncToggleInput = styled.input`
-  opacity: 0;
-  width: 0;
-  height: 0;
-
-  &:checked + span {
-    background-color: ${props => props.theme.primary};
-  }
-
-  &:checked + span:before {
-    transform: translateX(24px);
-  }
-
-  &:disabled + span {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-`
-
-export const SyncToggleSlider = styled.span`
-  position: absolute;
-  cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: ${props => props.theme.border};
-  transition: all 0.3s ease;
-  border-radius: 24px;
-
-  ${SyncToggleInput}:checked + & {
-    background-color: ${props => props.theme.primary};
-  }
-
-  &:before {
-    position: absolute;
-    content: "";
-    height: 16px;
-    width: 16px;
-    left: 4px;
-    bottom: 4px;
-    background-color: white;
-    transition: transform 0.3s ease;
-    border-radius: 50%;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15), 0 1px 2px rgba(0, 0, 0, 0.1);
-  }
-`
+export { ToggleSwitch as SyncToggleSwitch, ToggleInput as SyncToggleInput, ToggleSlider as SyncToggleSlider } from './ui.styles'
 
 export const SyncStatsContainer = styled.div`
   display: flex;
@@ -623,7 +641,7 @@ export const ThemeOptionButton = styled.button<{ active: boolean }>`
   transition: background 0.2s, border-color 0.2s, color 0.2s;
   border: 1px solid ${props => props.active ? props.theme.primary : props.theme.border};
   background: ${props => props.active ? `${props.theme.primary}1a` : props.theme.surface};
-  color: ${props => props.active ? props.theme.primary : props.theme.text};
+  color: ${props => props.active ? props.theme.primaryText : props.theme.text};
 
   &:hover {
     border-color: ${props => props.theme.primary};
@@ -786,7 +804,7 @@ export const ChangelogContent = styled.div`
   overflow-y: auto;
 
   a {
-    color: ${props => props.theme.primary};
+    color: ${props => props.theme.primaryText};
     text-decoration: none;
 
     &:hover {
@@ -808,7 +826,7 @@ export const ChangelogContent = styled.div`
     font-weight: 700;
     margin-top: 24px;
     margin-bottom: 12px;
-    color: ${props => props.theme.primary};
+    color: ${props => props.theme.primaryText};
     border-bottom: none;
     padding: 8px 12px;
     background: ${props => props.theme.primary}08;
@@ -887,7 +905,7 @@ export const AppLogo = styled.img`
 export const AppName = styled.h1`
   font-size: 24px;
   font-weight: 700;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   margin-bottom: 4px;
 `
 
@@ -936,6 +954,7 @@ export const LinkItem = styled.a`
 
 
 export const MyAccountContainer = styled.div`
+  --qw-section-mb: 10px;
   padding: 16px 20px;
 `
 
@@ -967,6 +986,60 @@ export const ManageAccountButton = styled.button`
     margin-left: auto;
     color: ${props => props.theme.textTertiary};
   }
+`
+
+export const AddressStatusSection = styled.div`
+  margin-bottom: 10px;
+  padding: 14px;
+  border: 1px solid ${props => props.theme.borderLight};
+  border-radius: 8px;
+  background: ${props => props.theme.surfaceElevated};
+`
+
+export const AddressStatusTitle = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: ${props => props.theme.text};
+`
+
+export const AddressStatusResult = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: ${props => props.theme.text};
+  word-break: break-all;
+
+  span {
+    flex: 1;
+  }
+
+  button {
+    flex-shrink: 0;
+  }
+
+  strong {
+    color: ${props => props.theme.primaryText};
+  }
+`
+
+export const AddressStatusNote = styled.div`
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: ${props => props.theme.textSecondary};
+`
+
+export const AddressStatusError = styled.div`
+  margin-top: 10px;
+  font-size: 12px;
+  color: ${props => props.theme.error};
 `
 
 export const DeleteAccountButton = styled.button`

@@ -1,9 +1,25 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'path'
-import { copyFileSync, mkdirSync, existsSync, readFileSync, writeFileSync } from 'fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 
 const pkg = JSON.parse(readFileSync('./package.json', 'utf-8'))
+
+const CONTENT_SCRIPT_ENTRY = 'contentScript'
+
+const iifeContentScript = () => {
+  return {
+    name: 'iife-content-script',
+    enforce: 'post' as const,
+    renderChunk: (code: string, chunk: { name: string; imports: string[]; exports: string[] }) => {
+      if (chunk.name !== CONTENT_SCRIPT_ENTRY) return null
+      if (chunk.imports.length > 0 || chunk.exports.length > 0) {
+        throw new Error(`${CONTENT_SCRIPT_ENTRY} must be self-contained to be emitted as an IIFE`)
+      }
+      return { code: `(() => {\n${code}\n})();\n`, map: null }
+    }
+  }
+}
 
 const copyManifest = () => {
   return {
@@ -21,16 +37,15 @@ const copyManifest = () => {
         : manifestContent
       writeFileSync(`${outDir}/manifest.json`, finalManifest)
 
-      const iconSizes = ['16', '48', '128']
+      const iconSizes = ['16', '32', '48', '128']
       iconSizes.forEach(size => {
         copyFileSync(`assets/icons/qwacky-${size}.png`, `${outDir}/assets/icons/qwacky-${size}.png`)
       })
 
-      copyFileSync('assets/icons/qwacky.png', `${outDir}/assets/icons/qwacky.png`)
+      copyFileSync('assets/icons/qwacky-logo-256.png', `${outDir}/assets/icons/qwacky-logo-256.png`)
 
-      const polyfillPath = 'node_modules/webextension-polyfill/dist/browser-polyfill.js'
-      if (existsSync(polyfillPath)) {
-        copyFileSync(polyfillPath, `${outDir}/browser-polyfill.js`)
+      if (browser === 'firefox') {
+        copyFileSync('node_modules/webextension-polyfill/dist/browser-polyfill.js', `${outDir}/browser-polyfill.js`)
       }
 
       copyFileSync('CHANGELOG.md', `${outDir}/CHANGELOG.md`)
@@ -43,7 +58,7 @@ export default defineConfig(({ mode }) => {
   const outDir = process.env.BROWSER === 'firefox' ? 'dist_firefox' : 'dist_chrome'
 
   return {
-    plugins: [react(), copyManifest()],
+    plugins: [react(), iifeContentScript(), copyManifest()],
     define: {
       __APP_VERSION__: JSON.stringify(pkg.version),
       'process.env.BROWSER': JSON.stringify(process.env.BROWSER)

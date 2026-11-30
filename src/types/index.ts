@@ -29,10 +29,27 @@ export interface VerifyResponse {
   message: string;
 }
 
+export type AddressStatusResponse =
+  | { status: 'success'; active: boolean }
+  | { status: 'error'; message: string }
+
 export interface GenerateResponse {
   status: string;
   address?: string;
   message?: string;
+}
+
+export interface Address {
+  value: string;
+  timestamp: number;
+  lastModified?: number;
+  notes?: string;
+  tags?: string[];
+  username?: string;
+  source?: AddressSource;
+  active?: boolean;
+  deleted?: boolean;
+  purged?: boolean;
 }
 
 export interface ReverseAlias {
@@ -43,6 +60,8 @@ export interface ReverseAlias {
   notes?: string;
   tags?: string[];
   username: string;
+  deleted?: boolean;
+  purged?: boolean;
 }
 
 export interface BackupSummary {
@@ -69,6 +88,7 @@ export interface QwackyBackup {
     notes?: string;
     tags?: string[];
     source?: AddressSource;
+    active?: boolean;
   }>;
   reverseAliases: Array<{
     recipientEmail: string;
@@ -101,3 +121,30 @@ export interface QwackyBackup {
     };
   };
 } 
+export interface ListItem {
+  key: string;
+  primaryText: string;
+  secondaryText?: string;
+  copyText: string;
+  copyLabel: string;
+  timestamp: number;
+  notes?: string;
+  tags?: string[];
+  active?: boolean;
+  main?: boolean;
+  deletedAt?: number;
+}
+
+export interface ListConfig {
+  title: string;
+  itemsLabel: string;
+  emptyTitle: string;
+  emptySubtitle: string;
+  searchPlaceholder: string;
+  deleteTitle: string;
+  deleteLabel?: string;
+  getDeleteMessage: (key: string) => string;
+  clearTitle: string;
+  clearMessage: string;
+  hideStorageKey: string;
+}

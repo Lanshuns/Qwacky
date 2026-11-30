@@ -1,14 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Qwacky",
-  "version": "3.0.0",
-  "description": "Qwacky is an open source client for DuckDuckGo Email Protection, To manage and generate @duck.com aliases.",
+  "version": "3.1.0",
+  "description": "Open source client for DuckDuckGo Email Protection: generate, manage and send from @duck.com addresses.",
   "browser_specific_settings": {
     "gecko": {
       "id": "qwacky@local-v1.0.1",
       "strict_min_version": "128.0",
       "data_collection_permissions": {
-        "required": ["none"]
+        "required": [
+          "none"
+        ]
       }
     },
     "gecko_android": {
@@ -22,7 +24,12 @@
   },
   "action": {
     "default_popup": "index.html",
-    "default_icon": "assets/icons/qwacky.png"
+    "default_icon": {
+      "16": "assets/icons/qwacky-16.png",
+      "32": "assets/icons/qwacky-32.png",
+      "48": "assets/icons/qwacky-48.png",
+      "128": "assets/icons/qwacky-128.png"
+    }
   },
   "permissions": [
     "storage",

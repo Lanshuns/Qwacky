@@ -1,7 +1,7 @@
 import { AuthService } from './AuthService'
 import { StorageService } from './StorageService'
 import { ImportExportService, ImportAddressesResult } from './ImportExportService'
-import { LoginResponse, VerifyResponse, GenerateResponse, UserData, ReverseAlias, AddressSource } from '../types'
+import { LoginResponse, VerifyResponse, GenerateResponse, UserData, ReverseAlias, AddressSource, AddressStatusResponse, Address } from '../types'
 
 export class DuckService {
   private auth: AuthService
@@ -43,12 +43,11 @@ export class DuckService {
       
       const response = await this.auth.verifyOTP(username, otp)
       if (response.status === 'success' && response.dashboard) {
-        await this.storage.saveUserData(response)
-        
         if (response.dashboard.user && !response.dashboard.user.username) {
           response.dashboard.user.username = username
         }
 
+        await this.storage.saveUserData(response)
       }
       return response
     } catch (error: unknown) {
@@ -95,6 +94,47 @@ export class DuckService {
         message: error instanceof Error ? error.message : 'Unknown error generating address'
       }
     }
+  }
+
+  async getAddressStatus(address: string): Promise<AddressStatusResponse> {
+    const token = await this.getAccessToken()
+    if (!token) {
+      return { status: 'error', message: 'You need to login first' }
+    }
+    const response = await this.auth.getAddressStatus(token, address)
+    if (response.status === 'success') {
+      await this.storage.updateAddressActive(address, response.active, false)
+    }
+    return response
+  }
+
+  async setAddressStatus(address: string, active: boolean): Promise<AddressStatusResponse> {
+    const userData = await this.storage.getUserData()
+    const token = userData?.user?.access_token
+    if (!token) {
+      return { status: 'error', message: 'You need to login first' }
+    }
+    if (!active && address === userData?.user?.username) {
+      return { status: 'error', message: "Your main duck address can't be turned off in Qwacky." }
+    }
+    const response = await this.auth.setAddressStatus(token, address, active)
+    if (response.status === 'success') {
+      await this.storage.updateAddressActive(address, response.active)
+    }
+    return response
+  }
+
+  async addExistingAddress(address: string, active?: boolean): Promise<ImportAddressesResult> {
+    const result = await this.importAddressList(address)
+    if (result.success && result.count > 0 && active !== undefined) {
+      await this.storage.updateAddressActive(address, active)
+    }
+    return result
+  }
+
+  private async getAccessToken(): Promise<string | null> {
+    const userData = await this.storage.getUserData()
+    return userData?.user?.access_token || null
   }
 
   async getUserData(): Promise<UserData | null> {
@@ -175,6 +215,34 @@ export class DuckService {
       return await this.storage.deleteAddress(addressValue)
     } catch (error: unknown) {
       console.error('Error deleting address:', error)
+      return false
+    }
+  }
+
+  async getDeletedAddresses(): Promise<Address[]> {
+    try {
+      return await this.storage.getDeletedAddresses()
+    } catch (error: unknown) {
+      console.error('Error getting deleted addresses:', error)
+      return []
+    }
+  }
+
+  async purgeAddresses(addressValue: string | null): Promise<boolean> {
+    try {
+      return await this.storage.purgeAddresses(addressValue)
+    } catch (error: unknown) {
+      console.error('Error purging addresses:', error)
+      return false
+    }
+  }
+
+  async restoreAddress(addressValue: string): Promise<boolean> {
+    try {
+      if (!addressValue) return false
+      return await this.storage.restoreAddress(addressValue)
+    } catch (error: unknown) {
+      console.error('Error restoring address:', error)
       return false
     }
   }
@@ -265,6 +333,34 @@ export class DuckService {
       return await this.storage.deleteReverseAlias(recipientEmail)
     } catch (error: unknown) {
       console.error('Error deleting reverse alias:', error)
+      return false
+    }
+  }
+
+  async getDeletedReverseAliases(): Promise<ReverseAlias[]> {
+    try {
+      return await this.storage.getDeletedReverseAliases()
+    } catch (error: unknown) {
+      console.error('Error getting deleted reverse aliases:', error)
+      return []
+    }
+  }
+
+  async purgeReverseAliases(recipientEmail: string | null): Promise<boolean> {
+    try {
+      return await this.storage.purgeReverseAliases(recipientEmail)
+    } catch (error: unknown) {
+      console.error('Error purging reverse aliases:', error)
+      return false
+    }
+  }
+
+  async restoreReverseAlias(recipientEmail: string): Promise<boolean> {
+    try {
+      if (!recipientEmail) return false
+      return await this.storage.restoreReverseAlias(recipientEmail)
+    } catch (error: unknown) {
+      console.error('Error restoring reverse alias:', error)
       return false
     }
   }

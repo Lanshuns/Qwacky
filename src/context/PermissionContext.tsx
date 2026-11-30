@@ -39,21 +39,21 @@ interface Permission {
 export const PERMISSIONS: Record<PermissionType, Permission> = {
   storage: {
     name: 'Storage',
-    description: '`storage`\nRequired for the extension to function properly, to store and retrieve data locally',
+    description: '`storage`\nKeeps your addresses and settings on this device',
     isRequired: true,
     permissions: ['storage']
   },
   contextMenu: {
     name: 'Context menu',
-    description: '`contextMenus`\nFirefox requires this permission to be listed in the manifest\'s permissions block at install time, [Read More](https://github.com/Lanshuns/Qwacky/blob/main/PRIVACY.md#permissions)',
+    description: '`contextMenus`\nFirefox only allows it at install time. Unused until Autofill is on. [Read more](https://github.com/Lanshuns/Qwacky/blob/main/PRIVACY.md#permissions)',
     isRequired: true,
     permissions: ['contextMenus']
   },
   contextMenuFeatures: {
     name: 'Autofill',
     description: isFirefox
-      ? '`activeTab`, `clipboardWrite` and `scripting`\nEnables the Qwacky options in the context menu, to generate a duck address or convert a recipient into a send address'
-      : '`contextMenus`, `activeTab`, `clipboardWrite` and `scripting`\nEnables the Qwacky options in the context menu, to generate a duck address or convert a recipient into a send address',
+      ? '`activeTab`, `clipboardWrite` and `scripting`\nFill in a new address or a send address from the right-click menu or a shortcut'
+      : '`contextMenus`, `activeTab`, `clipboardWrite` and `scripting`\nFill in a new address or a send address from the right-click menu or a shortcut',
     isRequired: false,
     permissions: [
       'activeTab',
@@ -61,13 +61,12 @@ export const PERMISSIONS: Record<PermissionType, Permission> = {
       'scripting'
     ],
     browserSpecificInfo: contextMenusUnsupportedOnPlatform
-      ? { firefox: 'Not available on Firefox for Android: the browser has no extension context menus or keyboard shortcuts. Everything else in the popup works as normal.' }
+      ? { firefox: 'Not available on Firefox for Android, which has no extension menus or shortcuts.' }
       : undefined
   }
 }
 
 interface PermissionContextType {
-  checkPermission: (permission: PermissionType) => Promise<boolean>
   requestPermissions: (type: PermissionType) => Promise<boolean>
   removePermissions: (type: PermissionType) => Promise<boolean>
   hasPermissions: Record<PermissionType, boolean>
@@ -75,7 +74,6 @@ interface PermissionContextType {
 }
 
 const PermissionContext = createContext<PermissionContextType>({
-  checkPermission: async () => false,
   requestPermissions: async () => false,
   removePermissions: async () => false,
   hasPermissions: {
@@ -158,19 +156,20 @@ export const PermissionProvider: React.FC<PermissionProviderProps> = ({ children
       checkAllPermissions()
     }
 
+    const handleStorageChange = (changes: { [key: string]: chrome.storage.StorageChange }, areaName: string) => {
+      if (areaName === 'local' && changes.contextMenuEnabled) checkAllPermissions()
+    }
+
     api.permissions.onAdded.addListener(handlePermissionChange)
     api.permissions.onRemoved.addListener(handlePermissionChange)
+    api.storage.onChanged.addListener(handleStorageChange)
 
     return () => {
       api.permissions.onAdded.removeListener(handlePermissionChange)
       api.permissions.onRemoved.removeListener(handlePermissionChange)
+      api.storage.onChanged.removeListener(handleStorageChange)
     }
   }, [checkAllPermissions])
-
-  const checkPermission = useCallback(async (type: PermissionType): Promise<boolean> => {
-    const result = await checkFeaturePermissions(type)
-    return result
-  }, [checkFeaturePermissions])
 
   const requestPermissions = useCallback(async (type: PermissionType): Promise<boolean> => {
     try {
@@ -235,7 +234,6 @@ export const PermissionProvider: React.FC<PermissionProviderProps> = ({ children
   }, [checkAllPermissions])
 
   const value: PermissionContextType = {
-    checkPermission,
     requestPermissions,
     removePermissions,
     hasPermissions,

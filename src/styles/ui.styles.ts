@@ -1,5 +1,4 @@
 import styled from 'styled-components'
-import { MdInfo } from 'react-icons/md'
 import { Section as BaseSection, IconButton as BaseIconButton } from './SharedStyles'
 
 export const NotificationContainer = styled.div<{ position?: { x: number; y: number } }>`
@@ -89,6 +88,16 @@ export const DialogButton = styled.button<{ variant?: 'primary' | 'secondary'; s
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: wait;
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.borderFocus};
+    outline-offset: 1px;
+  }
 
   ${props => {
     if (props.singleButton) {
@@ -215,7 +224,7 @@ export const ToggleDescription = styled.div`
   line-height: 1.5;
 
   a {
-    color: ${props => props.theme.primary};
+    color: ${props => props.theme.primaryText};
     text-decoration: none;
 
     &:hover {
@@ -241,7 +250,7 @@ export const BrowserSpecificInfo = styled.div`
   font-size: 13px;
 
   a {
-    color: ${props => props.theme.primary};
+    color: ${props => props.theme.primaryText};
     text-decoration: none;
 
     &:hover {
@@ -263,7 +272,7 @@ export const StatusMessage = styled.p<{ type: 'info' | 'error' | 'success' }>`
     switch (props.type) {
       case 'error': return props.theme.error;
       case 'success': return props.theme.success;
-      default: return props.theme.primary;
+      default: return props.theme.primaryText;
     }
   }};
   font-size: 13px;
@@ -272,31 +281,71 @@ export const StatusMessage = styled.p<{ type: 'info' | 'error' | 'success' }>`
   transition: color 0.15s ease;
 `
 
-export const InfoIcon = styled(MdInfo)`
-  color: ${props => props.theme.primary};
+export const InfoHintButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin: -4px 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: ${props => props.theme.textSecondary};
   cursor: help;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background 0.15s ease;
+
+  && svg {
+    padding: 0;
+    background: none;
+  }
+
+  &:hover, &[aria-expanded="true"] {
+    color: ${props => props.theme.primary};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.primary};
+    outline-offset: 1px;
+  }
 `
 
-export const Tooltip = styled.div`
-  position: absolute;
-  width: 220px;
+export const InfoHintBubble = styled.div`
+  position: fixed;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 16px));
   background: ${props => props.theme.surfaceElevated};
   color: ${props => props.theme.text};
   padding: 10px 12px;
   border-radius: 10px;
   font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
   box-shadow: ${props => props.theme.shadowMd};
   border: 1px solid ${props => props.theme.border};
-  z-index: 100;
-  line-height: 1.4;
-  left: 24px;
-  top: -5px;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 0.2s ease, visibility 0.2s ease;
+
+  p {
+    margin: 0;
+  }
+
+  p + p {
+    margin-top: 6px;
+  }
+
+  code {
+    font-size: 11px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: ${props => props.theme.surface};
+  }
 
   a {
-    color: ${props => props.theme.primary};
+    color: ${props => props.theme.primaryText};
     text-decoration: none;
     font-weight: 500;
 
@@ -306,33 +355,13 @@ export const Tooltip = styled.div`
   }
 `
 
-export const InfoIconContainer = styled.div`
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  margin-left: 4px;
-`
-
 export const LinkText = styled.a`
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   text-decoration: none;
   font-weight: 500;
 
   &:hover {
     text-decoration: underline;
-  }
-`
-
-export const NoticeContainer = styled.div`
-  text-align: left;
-`
-
-export const NoticeParagraph = styled.p`
-  margin: 0 0 12px 0;
-  line-height: 1.5;
-
-  &:last-child {
-    margin-bottom: 0;
   }
 `
 
@@ -361,7 +390,7 @@ export const InfoItem = styled.div`
     color: ${props => props.theme.textTertiary};
 
     &.highlight {
-      color: ${props => props.theme.primary};
+      color: ${props => props.theme.primaryText};
     }
   }
 

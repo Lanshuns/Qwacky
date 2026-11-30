@@ -29,7 +29,7 @@ const ReloadButton = styled.button`
   border-radius: 8px;
   border: none;
   background: ${({ theme }) => theme.primary};
-  color: white;
+  color: ${({ theme }) => theme.textOnPrimary};
   font-size: 13px;
   cursor: pointer;
   &:hover { opacity: 0.9; }

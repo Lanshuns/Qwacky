@@ -1,5 +1,31 @@
 # Changelog
 
+## 3.1.0
+
+### Added
+- **Turn addresses on or off** - a power button on each address stops or resumes its emails, with a filter for the ones that are off. My account can check and switch any address in your account, including ones made outside Qwacky (suggested by ProudRaven on the Privacy Guides forum)
+- **Add existing addresses** - paste addresses you already have into the Addresses tab. Write `address | note | tag1, tag2` to add a note and tags with them
+- **Latest address actions** - the Latest card on Home has the same menu as the Addresses tab, so you can add a note or tags, turn the address off or remove it right after generating it
+- **Trash** - removed addresses and send addresses wait 30 days in a trash bin, where you can restore them or delete them for good
+- **Keyboard access** - menus, dialogs, tabs and address actions work without a mouse
+
+### Fixed
+- **Sync** - removed addresses no longer come back from another device, edits made right before the popup closes are kept, and accounts you add later are offered on your other devices
+- **Shortcut and right-click menu** - no address is created on pages that can't be filled, filling a Gmail draft no longer replaces the text, and using the shortcut twice in one tab works
+- **Popout window** - new addresses and changes from sync show up without reloading it
+- **Export backup** - the button works when the popup reopens on Settings
+- **First sign-in** - the account menu shows right away, and pasting name@duck.com keeps the right username
+- **Error messages** - a request refused by DuckDuckGo is no longer reported as an expired session
+- **Light theme** - orange and grey text is darker and easier to read
+
+### Changed
+- **Address menu** - notes, tags and remove moved into a three-dot menu on each address
+- **Turning Autofill on** - one Allow is enough, with no reload or second toggle, and Qwacky opens again by itself
+- **Account menu** - My account comes first, and the nickname and colour are edited in one dialog
+- **Popup** - it reopens on the page you left, and compact mode takes less room
+- **Settings** - import takes Qwacky backups only, and the statistics on Home are always shown
+- **Chrome 111 or newer** - required by the duckduckgo.com sign-in bridge
+
 ## 3.0.0
 
 ### Added

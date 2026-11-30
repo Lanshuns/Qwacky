@@ -22,13 +22,13 @@ export const About = ({ onBack }: AboutProps) => {
       </BackButton>
 
       <AppInfo>
-        <AppLogo src="/assets/icons/qwacky.png" alt="Qwacky" />
+        <AppLogo src="/assets/icons/qwacky-logo-256.png" alt="Qwacky" />
         <AppName>Qwacky</AppName>
         <AppVersion>v{__APP_VERSION__}</AppVersion>
       </AppInfo>
 
       <LinksSection>
-        <LinkItem href="https://github.com/Lanshuns/Qwacky#-support-the-project" target="_blank" rel="noopener noreferrer">
+        <LinkItem href="https://github.com/Lanshuns/Qwacky#support-the-project" target="_blank" rel="noopener noreferrer">
           <MdFavorite size={20} />
           Support the project
           <MdOpenInNew size={16} />

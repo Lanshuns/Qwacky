@@ -1,8 +1,11 @@
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { MdVisibility, MdVisibilityOff, MdEdit, MdCheck, MdClose, MdDelete, MdDeleteSweep, MdSearch, MdSort, MdClear, MdLabel, MdExpandMore, MdExpandLess } from "react-icons/md";
+import { MdVisibility, MdVisibilityOff, MdDelete, MdDeleteSweep, MdSearch, MdSort, MdClear, MdLabel, MdExpandMore, MdExpandLess, MdPlaylistAdd, MdRestore, MdDeleteForever, MdArrowBack } from "react-icons/md";
 import { ConfirmDialog } from './ConfirmDialog';
 import { SectionHeader } from '../styles/SharedStyles';
 import { compareTags } from '../utils/tags';
+import { useItemRows } from '../hooks/useItemRows';
+import { ListItem, ListConfig } from '../types';
+import { TOMBSTONE_TTL_MS } from '../services/SyncService';
 import {
   Section,
   HeaderActions,
@@ -19,15 +22,9 @@ import {
   IconButton,
   AddressItem,
   AddressMain,
-  AddressHeader,
   AddressText,
-  AddressTime,
   NotesContainer,
   Notes,
-  NotesEditContainer,
-  NotesInput,
-  NotesActions,
-  ButtonsContainer,
   ItemSubtext,
   TagFilterRow,
   TagFilterChip,
@@ -37,36 +34,13 @@ import {
   GroupCount,
   TagChipContainer,
   TagChip,
-  TagChipRemove,
-  TagInputContainer,
-  TagInput,
-  TagSuggestions,
-  TagSuggestionItem
+  MetaRow,
+  TrashCount,
+  TrashTitle,
+  DeletedHeader,
+  DeletedMeta,
+  RestoreButton
 } from '../styles/AddressListSection.styles';
-
-export interface ListItem {
-  key: string;
-  primaryText: string;
-  secondaryText?: string;
-  copyText: string;
-  copyLabel: string;
-  timestamp: number;
-  notes?: string;
-  tags?: string[];
-}
-
-export interface ListConfig {
-  title: string;
-  itemsLabel: string;
-  emptyTitle: string;
-  emptySubtitle: string;
-  searchPlaceholder: string;
-  deleteTitle: string;
-  getDeleteMessage: (key: string) => string;
-  clearTitle: string;
-  clearMessage: string;
-  hideStorageKey: string;
-}
 
 interface ItemListSectionProps {
   items: ListItem[];
@@ -80,183 +54,67 @@ interface ItemListSectionProps {
   onAutoEditComplete?: () => void;
   onUpdateTags?: (key: string, tags: string[]) => Promise<void>;
   allTags?: string[];
-}
-
-interface EditingState {
-  key: string;
-  notes: string;
-  autoFocus?: boolean;
+  onSetActive?: (key: string, active: boolean) => Promise<void>;
+  onAddExisting?: () => void;
+  deletedItems?: ListItem[];
+  onRestoreItem?: (key: string) => Promise<void>;
+  onPurgeItem?: (key: string) => Promise<void>;
+  onEmptyTrash?: () => Promise<void>;
 }
 
 type SortOrder = 'newest' | 'oldest';
 
-const renderItem = (
-  item: ListItem,
-  _index: number,
-  copyToClipboard: (text: string, event?: MouseEvent) => void,
-  formatTime: (timestamp: number) => string,
-  editing: EditingState | null,
-  setEditing: React.Dispatch<React.SetStateAction<EditingState | null>>,
-  notesInputRef: React.RefObject<HTMLInputElement>,
-  handleEditNotes: (item: ListItem) => void,
-  handleSaveNotes: () => void,
-  handleCancelEdit: () => void,
-  setDeleteConfirm: React.Dispatch<React.SetStateAction<string | null>>,
-  editingTags: string | null,
-  setEditingTags: React.Dispatch<React.SetStateAction<string | null>>,
-  tagInputValue: string,
-  setTagInputValue: React.Dispatch<React.SetStateAction<string>>,
-  onUpdateTags?: (key: string, tags: string[]) => Promise<void>,
-  allTags?: string[]
-) => {
+const EMPTY_ITEMS: ListItem[] = [];
+const OFF_FILTER = '__off__';
+const UNTAGGED_FILTER = '__untagged__';
+
+interface DeletedRowProps {
+  item: ListItem;
+  formatTime: (timestamp: number) => string;
+  restoring: boolean;
+  onRestore: (key: string) => void;
+  onPurge: (key: string) => void;
+}
+
+const keptUntil = (deletedAt: number) =>
+  new Date(deletedAt + TOMBSTONE_TTL_MS).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+
+const DeletedRow = React.memo<DeletedRowProps>(({ item, formatTime, restoring, onRestore, onPurge }) => {
+  const deletedAt = item.deletedAt ?? item.timestamp;
   const itemTags = item.tags || [];
-
-  const handleAddTag = (tag: string) => {
-    const trimmed = tag.trim();
-    const lower = trimmed.toLowerCase();
-    if (!trimmed || itemTags.some(t => t.toLowerCase() === lower) || !onUpdateTags) return;
-    const existing = allTags?.find(t => t.toLowerCase() === lower);
-    onUpdateTags(item.key, [...itemTags, existing || trimmed]);
-    setTagInputValue('');
-  };
-
-  const handleRemoveTag = (tag: string) => {
-    if (!onUpdateTags) return;
-    onUpdateTags(item.key, itemTags.filter(t => t !== tag));
-  };
-
-  const suggestions = allTags?.filter(t =>
-    tagInputValue.trim() &&
-    t.toLowerCase().includes(tagInputValue.toLowerCase()) &&
-    !itemTags.includes(t)
-  ) || [];
-
   return (
-    <AddressItem key={item.key} role="listitem">
+    <AddressItem role="listitem">
       <AddressMain>
-        <AddressHeader
-          onClick={(e) => copyToClipboard(item.copyText, e.nativeEvent)}
-          role="button"
-          aria-label={item.copyLabel}
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              copyToClipboard(item.copyText, e.nativeEvent as unknown as MouseEvent);
-            }
-          }}
-        >
-          <AddressText>{item.primaryText}</AddressText>
+        <DeletedHeader>
+          <AddressText $off>{item.primaryText}</AddressText>
           {item.secondaryText && <ItemSubtext>{item.secondaryText}</ItemSubtext>}
-        </AddressHeader>
-        {!(editing && editing.key === item.key) && (
-        <ButtonsContainer className="action-buttons">
-          {onUpdateTags && (
-            <IconButton
-              onClick={() => {
-                setEditingTags(editingTags === item.key ? null : item.key);
-                setTagInputValue('');
-              }}
-              aria-label="Edit tags"
-              title="Edit tags"
-            >
-              <MdLabel size={18} />
-            </IconButton>
-          )}
-          <IconButton onClick={() => handleEditNotes(item)} aria-label="Edit notes" title="Edit notes">
-            <MdEdit size={18} />
-          </IconButton>
-          <IconButton className="delete" onClick={() => setDeleteConfirm(item.key)} aria-label="Delete" title="Delete">
-            <MdDelete size={18} />
-          </IconButton>
-        </ButtonsContainer>
-        )}
+        </DeletedHeader>
+        <RestoreButton type="button" onClick={() => onRestore(item.key)} disabled={restoring}>
+          <MdRestore size={16} aria-hidden="true" />
+          {restoring ? 'Restoring...' : 'Restore'}
+        </RestoreButton>
+        <IconButton className="delete" onClick={() => onPurge(item.key)} disabled={restoring} aria-label={`Delete ${item.primaryText} forever`} title="Delete forever">
+          <MdDeleteForever size={18} />
+        </IconButton>
       </AddressMain>
-      <AddressTime>{formatTime(item.timestamp)}</AddressTime>
-
-      {itemTags.length > 0 && (
-        <TagChipContainer>
-          {itemTags.map(tag => (
-            <TagChip key={tag}>
-              {tag}
-              {onUpdateTags && (
-                <TagChipRemove onClick={() => handleRemoveTag(tag)} aria-label={`Remove tag ${tag}`}>
-                  &times;
-                </TagChipRemove>
-              )}
-            </TagChip>
-          ))}
-        </TagChipContainer>
-      )}
-
-      {editingTags === item.key && onUpdateTags && (
-        <TagInputContainer>
-          <TagInput
-            value={tagInputValue}
-            onChange={(e) => setTagInputValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ',') {
-                e.preventDefault();
-                handleAddTag(tagInputValue);
-              } else if (e.key === 'Escape') {
-                setEditingTags(null);
-                setTagInputValue('');
-              }
-            }}
-            placeholder="Add tag..."
-            autoFocus
-          />
-          <IconButton onClick={() => { handleAddTag(tagInputValue); }} aria-label="Add tag" title="Add tag">
-            <MdCheck size={16} />
-          </IconButton>
-          <IconButton onClick={() => { setEditingTags(null); setTagInputValue(''); }} aria-label="Close tag input" title="Close">
-            <MdClose size={16} />
-          </IconButton>
-          {suggestions.length > 0 && (
-            <TagSuggestions>
-              {suggestions.map(s => (
-                <TagSuggestionItem key={s} onClick={() => handleAddTag(s)}>
-                  {s}
-                </TagSuggestionItem>
-              ))}
-            </TagSuggestions>
-          )}
-        </TagInputContainer>
-      )}
-
-      {editing && editing.key === item.key ? (
-        <NotesEditContainer>
-          <NotesInput
-            ref={editing.autoFocus ? notesInputRef : null}
-            value={editing.notes}
-            onChange={(e) => setEditing({ ...editing, notes: e.target.value })}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') { e.preventDefault(); handleSaveNotes(); }
-              else if (e.key === 'Escape') { e.preventDefault(); handleCancelEdit(); }
-            }}
-            placeholder="Add notes..."
-            aria-label="Edit notes"
-            autoFocus={editing.autoFocus}
-          />
-          <NotesActions>
-            <IconButton onClick={handleSaveNotes} aria-label="Save notes" title="Save">
-              <MdCheck size={18} />
-            </IconButton>
-            <IconButton onClick={handleCancelEdit} aria-label="Cancel editing" title="Cancel">
-              <MdClose size={18} />
-            </IconButton>
-          </NotesActions>
-        </NotesEditContainer>
-      ) : (
-        item.notes && (
-          <NotesContainer>
-            <Notes>{item.notes}</Notes>
-          </NotesContainer>
-        )
+      <MetaRow>
+        <DeletedMeta>Deleted {formatTime(deletedAt)}, kept until {keptUntil(deletedAt)}</DeletedMeta>
+        {itemTags.length > 0 && (
+          <TagChipContainer>
+            {itemTags.map(tag => <TagChip key={tag}>{tag}</TagChip>)}
+          </TagChipContainer>
+        )}
+      </MetaRow>
+      {item.notes && (
+        <NotesContainer>
+          <Notes>{item.notes}</Notes>
+        </NotesContainer>
       )}
     </AddressItem>
   );
-};
+});
+
+DeletedRow.displayName = 'DeletedRow';
 
 export const ItemListSection: React.FC<ItemListSectionProps> = ({
   items,
@@ -269,37 +127,38 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
   autoEditKey,
   onAutoEditComplete,
   onUpdateTags,
-  allTags
+  allTags,
+  onSetActive,
+  onAddExisting,
+  deletedItems,
+  onRestoreItem,
+  onPurgeItem,
+  onEmptyTrash
 }) => {
+  const { renderRow: renderItemRow, dialogs } = useItemRows({
+    items,
+    config,
+    copyToClipboard,
+    formatTime,
+    onUpdateNotes,
+    onDeleteItem,
+    onUpdateTags,
+    allTags,
+    onSetActive,
+    autoEditKey,
+    onAutoEditComplete
+  });
   const [hidden, setHidden] = useState(false);
-  const [editing, setEditing] = useState<EditingState | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<string | null>(null);
+  const [binMode, setBinMode] = useState(false);
+  const [purgeConfirm, setPurgeConfirm] = useState<string | null>(null);
+  const [showEmptyConfirm, setShowEmptyConfirm] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
   const [activeTagFilter, setActiveTagFilter] = useState<string | null>(null);
   const [groupByTag, setGroupByTag] = useState(false);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
-  const [editingTags, setEditingTags] = useState<string | null>(null);
-  const [tagInputValue, setTagInputValue] = useState('');
-  const notesInputRef = React.useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (autoEditKey) {
-      const item = items.find(i => i.key === autoEditKey);
-      if (item) {
-        setEditing({ key: item.key, notes: item.notes || '', autoFocus: true });
-        onAutoEditComplete?.();
-        setTimeout(() => {
-          try {
-            notesInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            notesInputRef.current?.focus();
-          } catch {
-          }
-        }, 100);
-      }
-    }
-  }, [autoEditKey, items, onAutoEditComplete]);
 
   useEffect(() => {
     chrome.storage.local.get(config.hideStorageKey, (result) => {
@@ -315,26 +174,6 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
     });
   }, [config.hideStorageKey]);
 
-  const handleEditNotes = useCallback((item: ListItem) => {
-    setEditing({ key: item.key, notes: item.notes || '', autoFocus: true });
-    setTimeout(() => notesInputRef.current?.focus(), 50);
-  }, []);
-
-  const handleSaveNotes = useCallback(async () => {
-    if (!editing) return;
-    await onUpdateNotes(editing.key, editing.notes);
-    setEditing(null);
-  }, [editing, onUpdateNotes]);
-
-  const handleCancelEdit = useCallback(() => setEditing(null), []);
-
-  const handleDeleteConfirm = useCallback(async () => {
-    if (deleteConfirm) {
-      await onDeleteItem(deleteConfirm);
-      setDeleteConfirm(null);
-    }
-  }, [deleteConfirm, onDeleteItem]);
-
   const handleClearConfirm = useCallback(async () => {
     await onClearAll();
     setShowClearConfirm(false);
@@ -348,8 +187,36 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
     return Array.from(tagSet).sort(compareTags);
   }, [items]);
 
+  const deletedList = deletedItems || EMPTY_ITEMS;
+  const offCount = useMemo(() => items.filter(item => item.active === false).length, [items]);
+
+  useEffect(() => {
+    if (activeTagFilter === OFF_FILTER && offCount === 0) setActiveTagFilter(null);
+  }, [activeTagFilter, offCount]);
+
+  const handlePurgeConfirm = useCallback(async () => {
+    const key = purgeConfirm;
+    setPurgeConfirm(null);
+    if (key && onPurgeItem) await onPurgeItem(key);
+  }, [purgeConfirm, onPurgeItem]);
+
+  const handleEmptyConfirm = useCallback(async () => {
+    setShowEmptyConfirm(false);
+    if (onEmptyTrash) await onEmptyTrash();
+  }, [onEmptyTrash]);
+
+  const handleRestore = useCallback(async (key: string) => {
+    if (!onRestoreItem) return;
+    setRestoring(key);
+    try {
+      await onRestoreItem(key);
+    } finally {
+      setRestoring(null);
+    }
+  }, [onRestoreItem]);
+
   const filteredAndSorted = useMemo(() => {
-    let filtered = items;
+    let filtered = binMode ? deletedList : items;
 
     if (searchQuery.trim()) {
       const query = searchQuery.toLowerCase();
@@ -361,10 +228,14 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
       );
     }
 
-    if (activeTagFilter === '__untagged__') {
-      filtered = filtered.filter(item => !item.tags || item.tags.length === 0);
-    } else if (activeTagFilter) {
-      filtered = filtered.filter(item => item.tags?.includes(activeTagFilter));
+    if (!binMode) {
+      if (activeTagFilter === UNTAGGED_FILTER) {
+        filtered = filtered.filter(item => !item.tags || item.tags.length === 0);
+      } else if (activeTagFilter === OFF_FILTER) {
+        filtered = filtered.filter(item => item.active === false);
+      } else if (activeTagFilter) {
+        filtered = filtered.filter(item => item.tags?.includes(activeTagFilter));
+      }
     }
 
     const sorted = [...filtered];
@@ -374,10 +245,10 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
       sorted.sort((a, b) => a.timestamp - b.timestamp);
     }
     return sorted;
-  }, [items, searchQuery, sortOrder, activeTagFilter]);
+  }, [items, deletedList, binMode, searchQuery, sortOrder, activeTagFilter]);
 
   const groupedItems = useMemo(() => {
-    if (!groupByTag) return null;
+    if (!groupByTag || binMode) return null;
 
     const groups = new Map<string, ListItem[]>();
     const untagged: ListItem[] = [];
@@ -402,7 +273,7 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
       result.push({ name: 'Untagged', items: untagged });
     }
     return result;
-  }, [filteredAndSorted, groupByTag]);
+  }, [filteredAndSorted, groupByTag, binMode]);
 
   const cycleSortOrder = useCallback(() => {
     setSortOrder(current => current === 'newest' ? 'oldest' : 'newest');
@@ -427,26 +298,41 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
     setGroupByTag(prev => !prev);
   }, [groupByTag, uniqueTags]);
 
-  const getSortLabel = () => sortOrder === 'newest' ? 'Newest' : 'Oldest';
+  const sortLabel = sortOrder === 'newest' ? 'Newest' : 'Oldest';
 
-  const renderItemCallback = useCallback((item: ListItem, index: number) => {
-    return renderItem(
-      item, index, copyToClipboard, formatTime,
-      editing, setEditing, notesInputRef,
-      handleEditNotes, handleSaveNotes, handleCancelEdit,
-      setDeleteConfirm,
-      editingTags, setEditingTags, tagInputValue, setTagInputValue,
-      onUpdateTags, allTags
-    );
-  }, [copyToClipboard, formatTime, editing, handleEditNotes, handleSaveNotes, handleCancelEdit, editingTags, tagInputValue, onUpdateTags, allTags]);
+  const renderRow = (item: ListItem) => {
+    if (binMode) {
+      return (
+        <DeletedRow
+          key={item.key}
+          item={item}
+          formatTime={formatTime}
+          restoring={restoring === item.key}
+          onRestore={handleRestore}
+          onPurge={setPurgeConfirm}
+        />
+      );
+    }
+    return renderItemRow(item);
+  };
 
-  const itemList = useMemo(() => {
-    if (items.length === 0) {
+  const renderList = () => {
+    if (items.length === 0 && !binMode) {
       return (
         <EmptyState>
           <MdSearch />
           <h3>{config.emptyTitle}</h3>
           <p>{config.emptySubtitle}</p>
+        </EmptyState>
+      );
+    }
+
+    if (binMode && deletedList.length === 0) {
+      return (
+        <EmptyState>
+          <MdDelete />
+          <h3>Trash is empty</h3>
+          <p>Removed {config.itemsLabel} stay here for 30 days, then they are cleared</p>
         </EmptyState>
       );
     }
@@ -463,46 +349,80 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
 
     if (groupByTag && groupedItems) {
       return (
-        <AddressList hidden={hidden} role="list" aria-label={config.title}>
-          {groupedItems.map(group => (
-            <React.Fragment key={group.name}>
-              <GroupHeader onClick={() => toggleGroup(group.name)}>
-                {collapsedGroups.has(group.name) ? <MdExpandMore size={18} /> : <MdExpandLess size={18} />}
-                <GroupName>{group.name}</GroupName>
-                <GroupCount>({group.items.length})</GroupCount>
-              </GroupHeader>
-              {!collapsedGroups.has(group.name) && group.items.map((item, index) => renderItemCallback(item, index))}
-            </React.Fragment>
-          ))}
+        <AddressList hidden={hidden && !binMode} role="list" aria-label={config.title}>
+          {groupedItems.map(group => {
+            const collapsed = collapsedGroups.has(group.name);
+            return (
+              <React.Fragment key={group.name}>
+                <GroupHeader type="button" onClick={() => toggleGroup(group.name)} aria-expanded={!collapsed}>
+                  {collapsed ? <MdExpandMore size={18} aria-hidden="true" /> : <MdExpandLess size={18} aria-hidden="true" />}
+                  <GroupName>{group.name}</GroupName>
+                  <GroupCount>({group.items.length})</GroupCount>
+                </GroupHeader>
+                {!collapsed && group.items.map(renderRow)}
+              </React.Fragment>
+            );
+          })}
         </AddressList>
       );
     }
 
     return (
-      <AddressList hidden={hidden} role="list" aria-label={config.title}>
-        {filteredAndSorted.map((item, index) => renderItemCallback(item, index))}
+      <AddressList hidden={hidden && !binMode} role="list" aria-label={binMode ? 'Trash' : config.title}>
+        {filteredAndSorted.map(renderRow)}
       </AddressList>
     );
-  }, [filteredAndSorted, groupedItems, groupByTag, hidden, config, collapsedGroups, toggleGroup, renderItemCallback, items.length]);
+  };
 
   return (
     <>
       <Section>
         <SectionHeader>
-          <h2>{config.title}</h2>
-          <HeaderActions>
-            {items.length > 0 && (
-              <IconButton className="clear" onClick={() => setShowClearConfirm(true)} aria-label={`Clear all ${config.itemsLabel}`} title={`Clear all ${config.itemsLabel}`}>
-                <MdDeleteSweep size={24} />
-              </IconButton>
-            )}
-            <IconButton onClick={toggleHidden} aria-label={hidden ? `Show ${config.itemsLabel}` : `Hide ${config.itemsLabel}`} title={hidden ? `Show ${config.itemsLabel}` : `Hide ${config.itemsLabel}`} aria-expanded={!hidden}>
-              {hidden ? <MdVisibility /> : <MdVisibilityOff />}
-            </IconButton>
-          </HeaderActions>
+          {binMode ? (
+            <>
+              <TrashTitle>
+                <IconButton onClick={() => setBinMode(false)} aria-label={`Back to ${config.itemsLabel}`} title="Back">
+                  <MdArrowBack size={22} />
+                </IconButton>
+                <h2>Trash</h2>
+              </TrashTitle>
+              <HeaderActions>
+                {deletedList.length > 0 && onEmptyTrash && (
+                  <IconButton className="clear" onClick={() => setShowEmptyConfirm(true)} aria-label="Empty trash" title="Empty trash">
+                    <MdDeleteForever size={24} />
+                  </IconButton>
+                )}
+              </HeaderActions>
+            </>
+          ) : (
+            <>
+              <h2>{config.title}</h2>
+              <HeaderActions>
+                {onAddExisting && (
+                  <IconButton onClick={onAddExisting} aria-label="Add existing addresses" title="Add existing addresses">
+                    <MdPlaylistAdd size={24} />
+                  </IconButton>
+                )}
+                {items.length > 0 && (
+                  <IconButton className="clear" onClick={() => setShowClearConfirm(true)} aria-label={`Clear all ${config.itemsLabel}`} title={`Clear all ${config.itemsLabel}`}>
+                    <MdDeleteSweep size={24} />
+                  </IconButton>
+                )}
+                {onRestoreItem && (
+                  <IconButton className="trash" onClick={() => setBinMode(true)} aria-label={`Trash, ${deletedList.length} deleted`} title="Trash">
+                    <MdDelete size={22} />
+                    {deletedList.length > 0 && <TrashCount aria-hidden="true">{deletedList.length}</TrashCount>}
+                  </IconButton>
+                )}
+                <IconButton onClick={toggleHidden} aria-label={hidden ? `Show ${config.itemsLabel}` : `Hide ${config.itemsLabel}`} title={hidden ? `Show ${config.itemsLabel}` : `Hide ${config.itemsLabel}`} aria-expanded={!hidden}>
+                  {hidden ? <MdVisibility /> : <MdVisibilityOff />}
+                </IconButton>
+              </HeaderActions>
+            </>
+          )}
         </SectionHeader>
 
-        {items.length > 0 && (
+        {(binMode ? deletedList.length > 0 : items.length > 0) && (
           <>
             <SearchContainer>
               <SearchInputWrapper>
@@ -520,55 +440,74 @@ export const ItemListSection: React.FC<ItemListSectionProps> = ({
                   </ClearSearchButton>
                 )}
               </SearchInputWrapper>
-              <SortButton onClick={cycleSortOrder} active={sortOrder !== 'newest'} aria-label={`Sort by ${getSortLabel()}`} title="Change sort order">
+              <SortButton onClick={cycleSortOrder} active={sortOrder !== 'newest'} aria-label={`Sort by ${sortLabel}`} title="Change sort order">
                 <MdSort />
-                {getSortLabel()}
+                {sortLabel}
               </SortButton>
-              {uniqueTags.length > 0 && (
-                <GroupByButton onClick={toggleGroupByTag} active={groupByTag} aria-label="Group by tag" title="Group by tag">
+              {uniqueTags.length > 0 && !binMode && (
+                <GroupByButton onClick={toggleGroupByTag} active={groupByTag} aria-pressed={groupByTag} aria-label="Group by tag" title="Group by tag">
                   <MdLabel />
                   Group
                 </GroupByButton>
               )}
             </SearchContainer>
 
-            {uniqueTags.length > 0 && (
+            {!binMode && (uniqueTags.length > 0 || offCount > 0) && (
               <TagFilterRow>
-                <TagFilterChip active={activeTagFilter === null} onClick={() => setActiveTagFilter(null)}>
+                <TagFilterChip active={activeTagFilter === null} aria-pressed={activeTagFilter === null} onClick={() => setActiveTagFilter(null)}>
                   All
                 </TagFilterChip>
                 {uniqueTags.map(tag => (
-                  <TagFilterChip key={tag} active={activeTagFilter === tag} onClick={() => setActiveTagFilter(activeTagFilter === tag ? null : tag)}>
+                  <TagFilterChip key={tag} active={activeTagFilter === tag} aria-pressed={activeTagFilter === tag} onClick={() => setActiveTagFilter(activeTagFilter === tag ? null : tag)}>
                     {tag}
                   </TagFilterChip>
                 ))}
-                <TagFilterChip active={activeTagFilter === '__untagged__'} onClick={() => setActiveTagFilter(activeTagFilter === '__untagged__' ? null : '__untagged__')}>
-                  Untagged
-                </TagFilterChip>
+                {uniqueTags.length > 0 && (
+                  <TagFilterChip active={activeTagFilter === UNTAGGED_FILTER} aria-pressed={activeTagFilter === UNTAGGED_FILTER} onClick={() => setActiveTagFilter(activeTagFilter === UNTAGGED_FILTER ? null : UNTAGGED_FILTER)}>
+                    Untagged
+                  </TagFilterChip>
+                )}
+                {offCount > 0 && (
+                  <TagFilterChip active={activeTagFilter === OFF_FILTER} aria-pressed={activeTagFilter === OFF_FILTER} onClick={() => setActiveTagFilter(activeTagFilter === OFF_FILTER ? null : OFF_FILTER)}>
+                    Off ({offCount})
+                  </TagFilterChip>
+                )}
               </TagFilterRow>
             )}
 
-            {(searchQuery || activeTagFilter) && (
+            {(searchQuery || (activeTagFilter && !binMode)) && (
               <SearchInfo>
                 <span>
-                  Showing <ResultCount>{filteredAndSorted.length}</ResultCount> of {items.length} {config.itemsLabel}
+                  Showing <ResultCount>{filteredAndSorted.length}</ResultCount> of {binMode ? deletedList.length : items.length} {binMode ? 'deleted' : config.itemsLabel}
                 </span>
               </SearchInfo>
             )}
           </>
         )}
 
-        {itemList}
+        {renderList()}
       </Section>
 
+      {dialogs}
+
       <ConfirmDialog
-        isOpen={deleteConfirm !== null}
-        title={config.deleteTitle}
-        message={deleteConfirm ? config.getDeleteMessage(deleteConfirm) : ''}
-        confirmLabel="Delete"
+        isOpen={purgeConfirm !== null}
+        title="Delete forever"
+        message={purgeConfirm ? `${purgeConfirm} will be removed from Qwacky for good. This cannot be undone.` : ''}
+        confirmLabel="Delete forever"
         cancelLabel="Cancel"
-        onConfirm={handleDeleteConfirm}
-        onCancel={() => setDeleteConfirm(null)}
+        onConfirm={handlePurgeConfirm}
+        onCancel={() => setPurgeConfirm(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={showEmptyConfirm}
+        title="Empty trash"
+        message={`All ${deletedList.length} deleted ${config.itemsLabel} will be removed from Qwacky for good. This cannot be undone.`}
+        confirmLabel="Empty trash"
+        cancelLabel="Cancel"
+        onConfirm={handleEmptyConfirm}
+        onCancel={() => setShowEmptyConfirm(false)}
       />
 
       <ConfirmDialog

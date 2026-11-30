@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { DuckService } from '../services/DuckService'
 import { MdArrowBack } from 'react-icons/md'
 import { useApp } from '../context/AppContext'
@@ -19,16 +19,9 @@ export const Login = ({ onSubmit, isAddingAccount, onBack }: LoginProps) => {
   const [showSignupDialog, setShowSignupDialog] = useState(false)
   const duckService = useMemo(() => new DuckService(), [])
   const { accounts } = useApp()
-  const checkClosedRef = useRef<ReturnType<typeof setInterval> | null>(null)
-
-  useEffect(() => {
-    return () => {
-      if (checkClosedRef.current) clearInterval(checkClosedRef.current);
-    };
-  }, []);
 
   const sanitizeUsername = (input: string) => {
-    return input.replace(/[^a-zA-Z0-9-_]/g, '');
+    return input.trim().replace(/@duck\.com$/i, '').replace(/[^a-zA-Z0-9-_]/g, '');
   }
 
   const handleUsernameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -47,21 +40,14 @@ export const Login = ({ onSubmit, isAddingAccount, onBack }: LoginProps) => {
     const isMobile = /android|mobile/i.test(navigator.userAgent);
     const signupUrl = 'https://duckduckgo.com/email/start';
 
-    const signupWindow = isMobile
-      ? window.open(signupUrl, '_blank')
-      : window.open(
-          signupUrl,
-          'duckSignup',
-          `width=480,height=720,left=${(screen.width - 480) / 2},top=${(screen.height - 720) / 2},scrollbars=yes,resizable=yes`
-        );
-
-    if (signupWindow) {
-      checkClosedRef.current = setInterval(() => {
-        if (signupWindow.closed) {
-          clearInterval(checkClosedRef.current!);
-          checkClosedRef.current = null;
-        }
-      }, 1000);
+    if (isMobile) {
+      window.open(signupUrl, '_blank');
+    } else {
+      window.open(
+        signupUrl,
+        'duckSignup',
+        `width=480,height=720,left=${(screen.width - 480) / 2},top=${(screen.height - 720) / 2},scrollbars=yes,resizable=yes`
+      );
     }
   }
 

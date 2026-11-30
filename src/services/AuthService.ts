@@ -1,3 +1,5 @@
+import { AddressStatusResponse } from '../types'
+
 export class AuthService {
   private headers: Record<string, string>
 
@@ -104,8 +106,11 @@ export class AuthService {
         }
       )
       
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 401) {
         return { status: 'error', message: 'Session expired. Please log in again.' }
+      }
+      if (response.status === 403) {
+        return { status: 'error', message: 'DuckDuckGo refused the request. Try again in a few minutes, or log in again.' }
       }
       if (response.status === 429) {
         return { status: 'error', message: 'Rate limited by DuckDuckGo. Try again later.' }
@@ -132,6 +137,59 @@ export class AuthService {
         status: 'error', 
         message: error instanceof Error ? error.message : 'Unknown error' 
       }
+    }
+  }
+
+  async getAddressStatus(token: string, address: string): Promise<AddressStatusResponse> {
+    return this.requestAddressStatus(token, address, 'GET')
+  }
+
+  async setAddressStatus(token: string, address: string, active: boolean): Promise<AddressStatusResponse> {
+    return this.requestAddressStatus(token, address, 'PUT', active)
+  }
+
+  private async requestAddressStatus(token: string, address: string, method: 'GET' | 'PUT', active?: boolean): Promise<AddressStatusResponse> {
+    try {
+      const url = new URL('https://quack.duckduckgo.com/api/email/addresses')
+      url.searchParams.set('address', address)
+      if (active !== undefined) url.searchParams.set('active', String(active))
+
+      const response = await fetch(url.toString(), {
+        method,
+        headers: { ...this.headers, authorization: `Bearer ${token}` }
+      })
+
+      if (response.status === 401) {
+        return { status: 'error', message: 'Session expired. Please log in again.' }
+      }
+      if (response.status === 403) {
+        return { status: 'error', message: 'DuckDuckGo refused the request. Try again in a few minutes, or log in again.' }
+      }
+      if (response.status === 404) {
+        return { status: 'error', message: 'This address was not found in this account.' }
+      }
+      if (response.status === 429) {
+        return { status: 'error', message: 'Rate limited by DuckDuckGo. Try again later.' }
+      }
+      if (!response.ok) {
+        return { status: 'error', message: `DuckDuckGo returned error ${response.status}` }
+      }
+
+      let data: { active?: unknown }
+      try {
+        data = await response.json()
+      } catch {
+        return { status: 'error', message: 'Invalid response from server.' }
+      }
+      if (typeof data.active !== 'boolean') {
+        return { status: 'error', message: 'Invalid response from server.' }
+      }
+      return { status: 'success', active: data.active }
+    } catch (error) {
+      if (error instanceof TypeError) {
+        return { status: 'error', message: 'Network error. Please check your internet connection.' }
+      }
+      return { status: 'error', message: error instanceof Error ? error.message : 'Unknown error' }
     }
   }
 } 

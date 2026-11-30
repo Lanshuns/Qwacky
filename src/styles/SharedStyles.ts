@@ -54,7 +54,7 @@ export const IconButton = styled.button`
 export const BackButton = styled.button`
   background: none;
   border: none;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   cursor: pointer;
   display: flex;
   align-items: center;

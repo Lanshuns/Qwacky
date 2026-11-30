@@ -2,16 +2,6 @@ type BrowserType = typeof chrome;
 declare const browser: BrowserType;
 const api: BrowserType = typeof browser !== 'undefined' ? browser : chrome;
 
-const setupConnection = () => {
-  try {
-    api.runtime.connect();
-    return true;
-  } catch {
-    window.location.reload();
-    return false;
-  }
-}
-
 let activeNotification: HTMLElement | null = null
 let dismissTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -92,8 +82,7 @@ const fillInput = (element: HTMLElement | null, value: string) => {
 
   try {
     if (element.isContentEditable) {
-      element.textContent = fullAddress
-      return true
+      return document.execCommand('insertText', false, fullAddress)
     }
 
     if (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) {
@@ -155,8 +144,6 @@ if (!(window as unknown as { __qwackyContentScript?: boolean }).__qwackyContentS
   (window as unknown as { __qwackyContentScript?: boolean }).__qwackyContentScript = true
 
   api.runtime.onMessage.addListener(async (message, _sender) => {
-    if (!setupConnection()) return;
-
     if (message.type === 'fill-address') {
       const activeElement = document.activeElement as HTMLElement | null
       const filled = fillInput(activeElement, message.address)

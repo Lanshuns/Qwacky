@@ -1,15 +1,8 @@
 import { StorageService } from './StorageService';
-import { SyncService } from './SyncService';
-import { QwackyBackup, BackupSummary, AddressSource, ReverseAlias } from '../types';
+import { SyncService, syncService, liveRecords, pruneTombstones } from './SyncService';
+import { QwackyBackup, BackupSummary, AddressSource, ReverseAlias, Address } from '../types';
 
-interface Address {
-  value: string;
-  timestamp: number;
-  notes?: string;
-  tags?: string[];
-  username?: string;
-  source?: AddressSource;
-}
+type BackupAddressRecord = { value?: string; timestamp?: number; notes?: string; tags?: string[]; source?: AddressSource; active?: boolean };
 
 const ALIAS_PATTERN = /^[a-z0-9._-]{1,64}$/;
 
@@ -37,17 +30,90 @@ export interface ImportAddressesResult {
   error?: string;
 }
 
+const mergeImported = <T extends { deleted?: boolean; lastModified?: number; timestamp: number }>(
+  existing: T[],
+  incoming: T[],
+  keyOf: (record: T) => string
+): { merged: T[]; added: T[] } => {
+  const liveKeys = new Set(liveRecords(existing).map(keyOf));
+  const tombstonedKeys = new Set(existing.filter(record => record.deleted).map(keyOf));
+  const now = Date.now();
+
+  const added = incoming
+    .filter(record => !liveKeys.has(keyOf(record)))
+    .map(record => tombstonedKeys.has(keyOf(record)) ? { ...record, lastModified: now } : record);
+  const addedKeys = new Set(added.map(keyOf));
+  const kept = existing.filter(record => !(record.deleted && addedKeys.has(keyOf(record))));
+
+  return { merged: pruneTombstones([...added, ...kept]), added };
+};
+
+const parseAddressList = (text: string): BackupAddressRecord[] => {
+  const records: BackupAddressRecord[] = [];
+  text.split(/\r?\n/).forEach(line => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    if (/[|\t]/.test(trimmed)) {
+      const [value = '', notes = '', tags = ''] = trimmed.split(/\s*[|\t]\s*/);
+      records.push({
+        value,
+        notes: notes.trim(),
+        tags: tags.split(/[,;]+/).map(tag => tag.trim()).filter(tag => tag !== ''),
+        source: 'import'
+      });
+      return;
+    }
+    trimmed.split(/[\s,;]+/).filter(value => value !== '').forEach(value => records.push({ value, source: 'import' }));
+  });
+  return records;
+};
+
+const sanitizeBackupAddress = (record: BackupAddressRecord | null | undefined, username: string): Address | null => {
+  const value = normalizeAlias(record?.value);
+  if (!value || !record) return null;
+
+  const timestamp = typeof record.timestamp === 'number' ? record.timestamp : Date.now();
+  return {
+    value,
+    timestamp,
+    lastModified: timestamp,
+    notes: typeof record.notes === 'string' ? record.notes : '',
+    tags: Array.isArray(record.tags) ? record.tags.filter((tag): tag is string => typeof tag === 'string') : [],
+    username,
+    ...(record.source || typeof record.timestamp !== 'number' ? { source: record.source || 'import' as const } : {}),
+    ...(typeof record.active === 'boolean' ? { active: record.active } : {})
+  };
+};
+
+const sanitizeBackupReverseAlias = (record: any, username: string): ReverseAlias | null => {
+  if (!record || typeof record.recipientEmail !== 'string' || typeof record.alias !== 'string') return null;
+  const recipientEmail = record.recipientEmail.trim();
+  if (!recipientEmail) return null;
+
+  const timestamp = typeof record.timestamp === 'number' ? record.timestamp : Date.now();
+  return {
+    recipientEmail,
+    alias: record.alias,
+    timestamp,
+    lastModified: timestamp,
+    notes: typeof record.notes === 'string' ? record.notes : '',
+    tags: Array.isArray(record.tags) ? record.tags.filter((tag: unknown): tag is string => typeof tag === 'string') : [],
+    username
+  };
+};
+
 export class ImportExportService {
   private storage: StorageService;
   private sync: SyncService;
 
   constructor() {
     this.storage = new StorageService();
-    this.sync = new SyncService();
+    this.sync = syncService;
   }
 
   private async persistAddresses(username: string, addresses: Address[]): Promise<void> {
-    await chrome.storage.local.set({ [`addresses_${username}`]: addresses });
+    const key = `addresses_${username}`;
+    await chrome.storage.local.set({ [key]: addresses });
     try {
       await this.sync.saveAddressesToSync(username, addresses);
     } catch (error) {
@@ -56,7 +122,8 @@ export class ImportExportService {
   }
 
   private async persistReverseAliases(username: string, aliases: ReverseAlias[]): Promise<void> {
-    await chrome.storage.local.set({ [`reverse_aliases_${username}`]: aliases });
+    const key = `reverse_aliases_${username}`;
+    await chrome.storage.local.set({ [key]: aliases });
     try {
       await this.sync.saveReverseAliasesToSync(username, aliases);
     } catch (error) {
@@ -69,7 +136,7 @@ export class ImportExportService {
       return { success: false, count: 0, duplicates: 0, invalid: 0, error: 'Import data is empty or invalid' };
     }
 
-    let records: Array<{ value?: string; timestamp?: number; notes?: string; tags?: string[] }>;
+    let records: BackupAddressRecord[];
     try {
       const importData = JSON.parse(data);
       if (!importData.addresses || !Array.isArray(importData.addresses)) {
@@ -88,11 +155,7 @@ export class ImportExportService {
       return { success: false, count: 0, duplicates: 0, invalid: 0, error: 'Import data is empty or invalid' };
     }
 
-    const records = text
-      .split(/[\r\n,;]+/)
-      .map(line => line.trim())
-      .filter(line => line !== '')
-      .map(value => ({ value, source: 'import' as const }));
+    const records = parseAddressList(text);
 
     if (records.length === 0) {
       return { success: false, count: 0, duplicates: 0, invalid: 0, error: 'No addresses found in file' };
@@ -101,51 +164,40 @@ export class ImportExportService {
     return this.importAddressRecords(records);
   }
 
-  private async importAddressRecords(
-    records: Array<{ value?: string; timestamp?: number; notes?: string; tags?: string[]; source?: AddressSource }>
-  ): Promise<ImportAddressesResult> {
+  private async importAddressRecords(records: BackupAddressRecord[]): Promise<ImportAddressesResult> {
     try {
+      const userData = await this.storage.getUserData();
+      if (!userData || !userData.user || !userData.user.username) {
+        return { success: false, count: 0, duplicates: 0, invalid: 0, error: 'User data not found. Please log in again.' };
+      }
+      const username = userData.user.username;
+
       let invalid = 0;
       let inFileDuplicates = 0;
       const seen = new Set<string>();
       const importedAddresses: Address[] = [];
 
       for (const record of records) {
-        const value = normalizeAlias(record?.value);
-        if (!value) {
+        const sanitized = sanitizeBackupAddress(record, username);
+        if (!sanitized) {
           invalid++;
           continue;
         }
-        if (seen.has(value)) {
+        if (seen.has(sanitized.value)) {
           inFileDuplicates++;
           continue;
         }
-        seen.add(value);
-
-        importedAddresses.push({
-          ...record,
-          value,
-          timestamp: record.timestamp || Date.now(),
-          notes: record.notes || '',
-          ...(record.source || !record.timestamp ? { source: record.source || 'import' as const } : {})
-        });
+        seen.add(sanitized.value);
+        importedAddresses.push(sanitized);
       }
-
-      const userData = await this.storage.getUserData();
-      if (!userData || !userData.user || !userData.user.username) {
-        return { success: false, count: 0, duplicates: inFileDuplicates, invalid, error: 'User data not found. Please log in again.' };
-      }
-      const username = userData.user.username;
 
       try {
-        const currentAddresses = await this.storage.getAddresses();
+        await this.storage.getAddresses();
+        const accountKey = `addresses_${username}`;
+        const accountResult = await chrome.storage.local.get(accountKey);
+        const currentAddresses: Address[] = accountResult[accountKey] || [];
 
-        const existingAddressMap = new Map();
-        currentAddresses.forEach((addr: Address) => {
-          existingAddressMap.set(addr.value, true);
-        });
-
-        const newAddresses = importedAddresses.filter(addr => !existingAddressMap.has(addr.value));
+        const { merged: mergedAddresses, added: newAddresses } = mergeImported(currentAddresses, importedAddresses, addr => addr.value);
         const duplicates = inFileDuplicates + (importedAddresses.length - newAddresses.length);
 
         if (newAddresses.length === 0) {
@@ -160,19 +212,12 @@ export class ImportExportService {
           };
         }
 
-        const newAddressesWithUsername = newAddresses.map((addr: any) => ({
-          ...addr,
-          username
-        }));
-
-        const mergedAddresses = [...newAddressesWithUsername, ...currentAddresses];
-
         await this.persistAddresses(username, mergedAddresses);
 
         const globalResult = await chrome.storage.local.get('generated_addresses');
         const globalAddresses = globalResult.generated_addresses || [];
 
-        const updatedGlobalAddresses = [...newAddressesWithUsername, ...globalAddresses];
+        const updatedGlobalAddresses = [...newAddresses, ...globalAddresses];
         await chrome.storage.local.set({ generated_addresses: updatedGlobalAddresses });
         
         return {
@@ -204,8 +249,8 @@ export class ImportExportService {
 
   async exportBackup(selectedAccounts: string[], includeSession: boolean): Promise<{ data: string; summary: BackupSummary }> {
     try {
-      const allAddresses: Array<{ value: string; timestamp: number; notes?: string }> = [];
-      const allReverseAliases: Array<{ recipientEmail: string; alias: string; timestamp: number; notes?: string }> = [];
+      const allAddresses: QwackyBackup['addresses'] = [];
+      const allReverseAliases: QwackyBackup['reverseAliases'] = [];
       const accountStats: BackupSummary['accounts'] = [];
 
       for (const username of selectedAccounts) {
@@ -213,8 +258,8 @@ export class ImportExportService {
         const aliasKey = `reverse_aliases_${username}`;
         const result = await chrome.storage.local.get([addrKey, aliasKey]);
 
-        const addresses: Address[] = result[addrKey] || [];
-        const reverseAliases = result[aliasKey] || [];
+        const addresses: Address[] = liveRecords(result[addrKey] || []);
+        const reverseAliases: ReverseAlias[] = liveRecords(result[aliasKey] || []);
 
         accountStats.push({
           username,
@@ -227,10 +272,11 @@ export class ImportExportService {
           timestamp: addr.timestamp,
           notes: addr.notes || '',
           tags: addr.tags || [],
-          ...(addr.source ? { source: addr.source } : {})
+          ...(addr.source ? { source: addr.source } : {}),
+          ...(typeof addr.active === 'boolean' ? { active: addr.active } : {})
         })));
 
-        allReverseAliases.push(...reverseAliases.map((alias: any) => ({
+        allReverseAliases.push(...reverseAliases.map((alias: ReverseAlias) => ({
           recipientEmail: alias.recipientEmail,
           alias: alias.alias,
           timestamp: alias.timestamp,
@@ -265,8 +311,8 @@ export class ImportExportService {
           const accountResult = await chrome.storage.local.get([addrKey, aliasKey]);
 
           perAccountData[username] = {
-            addresses: accountResult[addrKey] || [],
-            reverseAliases: accountResult[aliasKey] || []
+            addresses: liveRecords(accountResult[addrKey] || []),
+            reverseAliases: liveRecords(accountResult[aliasKey] || [])
           };
         }
 
@@ -345,20 +391,24 @@ export class ImportExportService {
         let totalSkippedAliases = 0;
 
         for (const [username, accountData] of Object.entries(session.perAccountData || {})) {
-          const importAddresses = accountData.addresses || [];
-          const importAliases = accountData.reverseAliases || [];
+          const importAddresses = (Array.isArray(accountData?.addresses) ? accountData.addresses : [])
+            .map((a: any) => sanitizeBackupAddress(a, username))
+            .filter((a): a is Address => a !== null);
+          const importAliases = (Array.isArray(accountData?.reverseAliases) ? accountData.reverseAliases : [])
+            .map((a: any) => sanitizeBackupReverseAlias(a, username))
+            .filter((a): a is ReverseAlias => a !== null);
 
           const existingAddrResult = await chrome.storage.local.get(`addresses_${username}`);
-          const existingAddresses: any[] = existingAddrResult[`addresses_${username}`] || [];
-          const existingAddrMap = new Map(existingAddresses.map(a => [a.value, true]));
-          const newAddresses = importAddresses.filter(a => !existingAddrMap.has(a.value));
-          await this.persistAddresses(username, [...newAddresses, ...existingAddresses]);
+          const existingAddresses: Address[] = existingAddrResult[`addresses_${username}`] || [];
+          const addressMerge = mergeImported(existingAddresses, importAddresses, a => a.value);
+          const newAddresses = addressMerge.added;
+          await this.persistAddresses(username, addressMerge.merged);
 
           const existingAliasResult = await chrome.storage.local.get(`reverse_aliases_${username}`);
-          const existingAliases: any[] = existingAliasResult[`reverse_aliases_${username}`] || [];
-          const existingAliasMap = new Map(existingAliases.map(a => [a.recipientEmail, true]));
-          const newAliases = importAliases.filter(a => !existingAliasMap.has(a.recipientEmail));
-          await this.persistReverseAliases(username, [...newAliases, ...existingAliases]);
+          const existingAliases: ReverseAlias[] = existingAliasResult[`reverse_aliases_${username}`] || [];
+          const aliasMerge = mergeImported(existingAliases, importAliases, a => a.recipientEmail);
+          const newAliases = aliasMerge.added;
+          await this.persistReverseAliases(username, aliasMerge.merged);
 
           accountStats.push({
             username,
@@ -384,10 +434,10 @@ export class ImportExportService {
           });
         }
 
-        const allAddresses: any[] = [];
+        const allAddresses: Address[] = [];
         for (const account of mergedAccounts) {
           const addrResult = await chrome.storage.local.get(`addresses_${account.username}`);
-          allAddresses.push(...(addrResult[`addresses_${account.username}`] || []));
+          allAddresses.push(...liveRecords<Address>(addrResult[`addresses_${account.username}`] || []));
         }
 
         if (alreadyLoggedIn) {
@@ -443,59 +493,42 @@ export class ImportExportService {
       const username = userData.user.username;
 
       let newAddressCount = 0;
-      if (backupData.addresses && backupData.addresses.length > 0) {
-        const currentAddresses = await this.storage.getAddresses();
-        const existingMap = new Map(currentAddresses.map((a: Address) => [a.value, true]));
-
-        const newAddresses = backupData.addresses
-          .map(addr => ({
-            value: addr.value.includes('@duck.com') ? addr.value.split('@')[0] : addr.value,
-            timestamp: addr.timestamp || Date.now(),
-            notes: addr.notes || '',
-            tags: addr.tags || [],
-            username,
-            ...(addr.source || !addr.timestamp ? { source: addr.source || 'import' as const } : {})
-          }))
-          .filter(addr => addr.value && !existingMap.has(addr.value));
-
-        if (newAddresses.length > 0) {
-          const merged = [...newAddresses, ...currentAddresses];
-          await this.persistAddresses(username, merged);
-
-          const globalResult = await chrome.storage.local.get('generated_addresses');
-          const globalAddresses = globalResult.generated_addresses || [];
-          await chrome.storage.local.set({ generated_addresses: [...newAddresses, ...globalAddresses] });
-
-          newAddressCount = newAddresses.length;
+      const backupAddresses = Array.isArray(backupData.addresses) ? backupData.addresses : [];
+      if (backupAddresses.length > 0) {
+        const result = await this.importAddressRecords(backupAddresses);
+        if (!result.success) {
+          return { success: false, hasSession: false, error: result.error };
         }
+        newAddressCount = result.count;
       }
 
       let newAliasCount = 0;
-      if (backupData.reverseAliases && backupData.reverseAliases.length > 0) {
-        const currentAliases = await this.storage.getReverseAliases();
-        const existingMap = new Map(currentAliases.map(a => [a.recipientEmail, true]));
+      const backupAliases = Array.isArray(backupData.reverseAliases) ? backupData.reverseAliases : [];
+      if (backupAliases.length > 0) {
+        await this.storage.getReverseAliases();
+        const aliasKey = `reverse_aliases_${username}`;
+        const aliasResult = await chrome.storage.local.get(aliasKey);
+        const currentAliases: ReverseAlias[] = aliasResult[aliasKey] || [];
 
-        const newAliases = backupData.reverseAliases
-          .filter(a => a.recipientEmail && !existingMap.has(a.recipientEmail))
-          .map(a => ({
-            recipientEmail: a.recipientEmail,
-            alias: a.alias,
-            timestamp: a.timestamp || Date.now(),
-            lastModified: Date.now(),
-            notes: a.notes || '',
-            tags: a.tags || [],
-            username
-          }));
+        const importAliases = backupAliases
+          .map(a => sanitizeBackupReverseAlias(a, username))
+          .filter((a): a is ReverseAlias => a !== null);
+        const seen = new Set<string>();
+        const uniqueAliases = importAliases.filter(a => {
+          if (seen.has(a.recipientEmail)) return false;
+          seen.add(a.recipientEmail);
+          return true;
+        });
 
-        if (newAliases.length > 0) {
-          const merged = [...newAliases, ...currentAliases];
+        const { merged, added } = mergeImported(currentAliases, uniqueAliases, a => a.recipientEmail);
+        if (added.length > 0) {
           await this.persistReverseAliases(username, merged);
-          newAliasCount = newAliases.length;
+          newAliasCount = added.length;
         }
       }
 
-      const totalInAddresses = backupData.addresses?.length || 0;
-      const totalInAliases = backupData.reverseAliases?.length || 0;
+      const totalInAddresses = backupAddresses.length;
+      const totalInAliases = backupAliases.length;
 
       return {
         success: true,

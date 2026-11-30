@@ -11,7 +11,7 @@ export const HeaderActions = styled.div`
 `
 
 export const SearchContainer = styled.div`
-  margin-bottom: 16px;
+  margin-bottom: var(--qw-search-mb, 16px);
   display: flex;
   gap: 8px;
   align-items: center;
@@ -26,7 +26,7 @@ export const SearchInputWrapper = styled.div`
 
 export const SearchInput = styled.input`
   width: 100%;
-  padding: 10px 12px 10px 38px;
+  padding: var(--qw-ctl-pad-input, 10px 12px 10px 38px);
   border: 1px solid ${props => props.theme.border};
   border-radius: 8px;
   background: ${props => props.theme.surface};
@@ -73,9 +73,9 @@ export const ClearSearchButton = styled.button`
 `
 
 export const SortButton = styled.button<{ active?: boolean }>`
-  padding: 10px 14px;
+  padding: var(--qw-ctl-pad, 10px 14px);
   background: ${props => props.active ? props.theme.primary : props.theme.surface};
-  color: ${props => props.active ? 'white' : props.theme.text};
+  color: ${props => props.active ? props.theme.textOnPrimary : props.theme.text};
   border: 1px solid ${props => props.active ? props.theme.primary : props.theme.border};
   border-radius: 8px;
   cursor: pointer;
@@ -108,7 +108,7 @@ export const SearchInfo = styled.div`
 
 export const ResultCount = styled.span`
   font-weight: 500;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
 `
 
 export const EmptyState = styled.div`
@@ -158,12 +158,25 @@ export const IconButton = styled(BaseIconButton)`
   }
 
   &.delete {
-    color: ${props => props.theme.error};
+    color: ${props => props.theme.textSecondary};
 
     &:hover {
       background: ${props => props.theme.error}10;
       color: ${props => props.theme.error};
     }
+  }
+
+  &.turn-on {
+    color: ${props => props.theme.primary};
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: wait;
+  }
+
+  &.trash {
+    position: relative;
   }
 
   &.clear {
@@ -180,12 +193,6 @@ export const AddressItem = styled.div`
   border-bottom: 1px solid ${props => props.theme.borderLight};
   padding: var(--qw-item-pad, 10px 4px);
   position: relative;
-
-  @media (hover: none) {
-    ${'${AddressHeader}'} {
-      padding-right: 96px;
-    }
-  }
   border-radius: 8px;
   transition: background 0.15s ease;
 
@@ -202,7 +209,9 @@ export const AddressItem = styled.div`
     transition: opacity 0.2s ease;
   }
 
-  &:hover .action-buttons {
+  &:hover .action-buttons,
+  &:focus-within .action-buttons,
+  .action-buttons[data-open="true"] {
     opacity: 1;
   }
 
@@ -227,7 +236,7 @@ export const AddressHeader = styled.div`
   padding: var(--qw-item-header-pad, 8px 10px);
 
   @media (hover: none) {
-    padding-right: 96px;
+    padding-right: 136px;
   }
   border-radius: 8px;
   transition: all 0.15s ease;
@@ -238,11 +247,33 @@ export const AddressHeader = styled.div`
   }
 `
 
-export const AddressText = styled.div`
+export const AddressText = styled.div<{ $off?: boolean }>`
   font-weight: 500;
   font-size: var(--qw-text-size, 14px);
   word-break: break-all;
-  color: ${props => props.theme.text};
+  color: ${props => props.$off ? props.theme.textTertiary : props.theme.text};
+`
+
+export const OffBadge = styled.span`
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: 1px;
+  color: ${props => props.theme.textSecondary};
+  background: ${props => props.theme.hover};
+  border: 1px solid ${props => props.theme.border};
+`
+
+export const MetaRow = styled.div`
+  display: flex;
+  flex-direction: var(--qw-meta-dir, column);
+  align-items: var(--qw-meta-align, stretch);
+  flex-wrap: wrap;
+  gap: var(--qw-meta-gap, 0);
 `
 
 export const AddressTime = styled.div`
@@ -318,14 +349,17 @@ export const TagFilterRow = styled.div`
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin-bottom: 12px;
+  margin-bottom: var(--qw-filters-mb, 12px);
   align-items: center;
 `
 
 export const TagFilterChip = styled.button<{ active?: boolean }>`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px 10px;
   background: ${props => props.active ? props.theme.primary : props.theme.surface};
-  color: ${props => props.active ? 'white' : props.theme.textSecondary};
+  color: ${props => props.active ? props.theme.textOnPrimary : props.theme.textSecondary};
   border: 1px solid ${props => props.active ? props.theme.primary : props.theme.border};
   border-radius: 12px;
   cursor: pointer;
@@ -341,9 +375,9 @@ export const TagFilterChip = styled.button<{ active?: boolean }>`
 `
 
 export const GroupByButton = styled.button<{ active?: boolean }>`
-  padding: 10px 14px;
+  padding: var(--qw-ctl-pad, 10px 14px);
   background: ${props => props.active ? props.theme.primary : props.theme.surface};
-  color: ${props => props.active ? 'white' : props.theme.text};
+  color: ${props => props.active ? props.theme.textOnPrimary : props.theme.text};
   border: 1px solid ${props => props.active ? props.theme.primary : props.theme.border};
   border-radius: 8px;
   cursor: pointer;
@@ -365,19 +399,30 @@ export const GroupByButton = styled.button<{ active?: boolean }>`
   }
 `
 
-export const GroupHeader = styled.div<{ tagColor?: string }>`
+export const GroupHeader = styled.button`
   display: flex;
   align-items: center;
+  width: 100%;
   gap: 8px;
   padding: 8px 10px;
+  background: none;
+  border: none;
+  font: inherit;
+  text-align: left;
+  color: ${props => props.theme.textSecondary};
   cursor: pointer;
   border-radius: 6px;
-  border-left: 3px solid ${props => props.tagColor || props.theme.primary};
+  border-left: 3px solid ${props => props.theme.primary};
   margin-bottom: 4px;
   transition: background 0.15s ease;
 
   &:hover {
     background: ${props => props.theme.hover};
+  }
+
+  &:focus-visible {
+    outline: 2px solid ${props => props.theme.borderFocus};
+    outline-offset: 1px;
   }
 `
 
@@ -406,7 +451,7 @@ export const TagChip = styled.span`
   gap: 3px;
   padding: 2px 8px;
   background: ${props => props.theme.primary}18;
-  color: ${props => props.theme.primary};
+  color: ${props => props.theme.primaryText};
   border-radius: 10px;
   font-size: 11px;
   font-weight: 500;
@@ -486,5 +531,127 @@ export const TagSuggestionItem = styled.button`
 
   &:hover {
     background: ${props => props.theme.hover};
+  }
+`
+
+export const TrashTitle = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 4px;
+`
+
+export const TrashCount = styled.span`
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: ${props => props.theme.primary};
+  color: ${props => props.theme.textOnPrimary};
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+`
+
+export const RowMenu = styled.div`
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 160px;
+  padding: 4px;
+  background: ${props => props.theme.surfaceElevated};
+  border: 1px solid ${props => props.theme.border};
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  animation: scaleIn 0.12s ease;
+  transform-origin: top right;
+`
+
+export const RowMenuItem = styled.button`
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: ${props => props.theme.text};
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+
+  svg {
+    color: ${props => props.theme.textSecondary};
+    flex-shrink: 0;
+  }
+
+  &:hover,
+  &:focus-visible {
+    background: ${props => props.theme.hover};
+    outline: none;
+  }
+
+  &.danger {
+    color: ${props => props.theme.error};
+
+    svg {
+      color: ${props => props.theme.error};
+    }
+
+    &:hover,
+    &:focus-visible {
+      background: ${props => props.theme.error}12;
+    }
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: wait;
+  }
+`
+
+export const DeletedHeader = styled.div`
+  flex: 1;
+  min-width: 0;
+`
+
+export const DeletedMeta = styled.div`
+  font-size: 11px;
+  color: ${props => props.theme.textTertiary};
+  margin-top: var(--qw-time-mt, 2px);
+`
+
+export const RestoreButton = styled.button`
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid ${props => props.theme.border};
+  border-radius: 6px;
+  background: ${props => props.theme.surface};
+  color: ${props => props.theme.primaryText};
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+
+  &:hover:not(:disabled) {
+    border-color: ${props => props.theme.primary};
+    background: ${props => props.theme.hover};
+  }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: wait;
   }
 `

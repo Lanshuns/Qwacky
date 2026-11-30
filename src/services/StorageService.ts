@@ -1,21 +1,49 @@
-import { UserData, ReverseAlias, TimeFormat, AddressSource } from '../types';
-import { SyncService } from './SyncService';
+import { UserData, ReverseAlias, TimeFormat, AddressSource, Address } from '../types';
+import { SyncService, syncService, liveRecords, pruneTombstones, trashRecords } from './SyncService';
 
-interface Address {
-  value: string;
-  timestamp: number;
-  lastModified?: number;
-  notes?: string;
-  tags?: string[];
-  username?: string;
-  source?: AddressSource;
-}
+const tombstoneAddress = (addr: Address, now: number): Address => ({
+  ...addr,
+  lastModified: now,
+  deleted: true
+});
+
+const tombstoneReverseAlias = (alias: ReverseAlias, now: number): ReverseAlias => ({
+  ...alias,
+  lastModified: now,
+  deleted: true
+});
+
+const revive = <T extends { deleted?: boolean; purged?: boolean; lastModified?: number }>(record: T, now: number): T => {
+  const revived = { ...record, lastModified: now };
+  delete revived.deleted;
+  delete revived.purged;
+  return revived;
+};
+
+const purgeAddress = (addr: Address): Address => ({
+  value: addr.value,
+  timestamp: addr.timestamp,
+  ...(addr.username ? { username: addr.username } : {}),
+  lastModified: addr.lastModified || addr.timestamp,
+  deleted: true,
+  purged: true
+});
+
+const purgeReverseAlias = (alias: ReverseAlias): ReverseAlias => ({
+  recipientEmail: alias.recipientEmail,
+  alias: alias.alias,
+  timestamp: alias.timestamp,
+  username: alias.username,
+  lastModified: alias.lastModified || alias.timestamp,
+  deleted: true,
+  purged: true
+});
 
 export class StorageService {
   private syncService: SyncService;
 
   constructor() {
-    this.syncService = new SyncService();
+    this.syncService = syncService;
   }
 
   async getUserData(): Promise<UserData | null> {
@@ -53,10 +81,13 @@ export class StorageService {
 
       const accountKey = `addresses_${username}`;
       const accountResult = await chrome.storage.local.get(accountKey);
-      const accountAddresses = accountResult[accountKey] || [];
-      
-      const updatedAddresses = [newAddress, ...accountAddresses];
-      
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
+
+      const updatedAddresses = pruneTombstones([
+        newAddress,
+        ...accountAddresses.filter(addr => addr.value !== address)
+      ]);
+
       await chrome.storage.local.set({
         [accountKey]: updatedAddresses
       });
@@ -133,11 +164,16 @@ export class StorageService {
       }
 
       const accountKey = `addresses_${username}`;
-      
+      const accountResult = await chrome.storage.local.get(accountKey);
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
+
       const syncAddresses = await this.syncService.getAddressesFromSync(username);
       if (syncAddresses !== null && syncAddresses.length > 0) {
-        await chrome.storage.local.set({ [accountKey]: syncAddresses });
-        
+        const mergedAddresses = pruneTombstones(await this.syncService.mergeAddresses(accountAddresses, syncAddresses));
+        if (JSON.stringify(mergedAddresses) !== JSON.stringify(accountAddresses)) {
+          await chrome.storage.local.set({ [accountKey]: mergedAddresses });
+        }
+
         const userData = await this.getUserData();
         if (userData?.stats?.addresses_generated !== undefined) {
           const syncedCount = await this.syncService.syncTotalCount(userData.stats.addresses_generated);
@@ -167,14 +203,15 @@ export class StorageService {
           }
         }
         
-        return syncAddresses;
+        return liveRecords(mergedAddresses);
       }
 
-      const accountResult = await chrome.storage.local.get(accountKey);
-      const accountAddresses = accountResult[accountKey] || [];
-      
       if (accountAddresses.length > 0) {
-        return accountAddresses;
+        const keptAddresses = pruneTombstones(accountAddresses);
+        if (keptAddresses.length !== accountAddresses.length) {
+          await chrome.storage.local.set({ [accountKey]: keptAddresses });
+        }
+        return liveRecords(keptAddresses);
       }
 
       const globalResult = await chrome.storage.local.get('generated_addresses');
@@ -198,7 +235,7 @@ export class StorageService {
         });
       }
       
-      return filteredAddresses;
+      return liveRecords(filteredAddresses);
     } catch (error) {
       console.error('Error getting addresses:', error);
       return [];
@@ -214,15 +251,15 @@ export class StorageService {
 
       const accountKey = `addresses_${username}`;
       const accountResult = await chrome.storage.local.get(accountKey);
-      const accountAddresses = accountResult[accountKey] || [];
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
       
-      const updatedAccountAddresses = accountAddresses.map((addr: Address) => {
+      const updatedAccountAddresses = pruneTombstones(accountAddresses.map((addr: Address) => {
         if (addr.value === addressValue) {
           return { ...addr, notes, lastModified: Date.now() };
         }
         return addr;
-      });
-      
+      }));
+
       await chrome.storage.local.set({ [accountKey]: updatedAccountAddresses });
 
       const globalResult = await chrome.storage.local.get('generated_addresses');
@@ -259,14 +296,14 @@ export class StorageService {
 
       const accountKey = `addresses_${username}`;
       const accountResult = await chrome.storage.local.get(accountKey);
-      const accountAddresses = accountResult[accountKey] || [];
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
 
-      const updatedAccountAddresses = accountAddresses.map((addr: Address) => {
+      const updatedAccountAddresses = pruneTombstones(accountAddresses.map((addr: Address) => {
         if (addr.value === addressValue) {
           return { ...addr, tags, lastModified: Date.now() };
         }
         return addr;
-      });
+      }));
 
       await chrome.storage.local.set({ [accountKey]: updatedAccountAddresses });
 
@@ -295,6 +332,45 @@ export class StorageService {
     }
   }
 
+  async updateAddressActive(addressValue: string, active: boolean, touch: boolean = true): Promise<boolean> {
+    try {
+      const username = await this.getCurrentUsername();
+      if (!username) {
+        return false;
+      }
+
+      const accountKey = `addresses_${username}`;
+      const accountResult = await chrome.storage.local.get(accountKey);
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
+      const existing = accountAddresses.find(addr => addr.value === addressValue);
+      if (!existing) {
+        return false;
+      }
+      if (existing.active === active) {
+        return true;
+      }
+
+      const updatedAccountAddresses = pruneTombstones(accountAddresses.map(addr =>
+        addr.value === addressValue
+          ? (touch ? { ...addr, active, lastModified: Date.now() } : { ...addr, active })
+          : addr
+      ));
+
+      await chrome.storage.local.set({ [accountKey]: updatedAccountAddresses });
+
+      try {
+        await this.syncService.saveAddressesToSync(username, updatedAccountAddresses);
+      } catch (syncError) {
+        console.error('Sync error (non-fatal):', syncError);
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Error updating address status:', error);
+      return false;
+    }
+  }
+
   async deleteAddress(addressValue: string): Promise<boolean> {
     try {
       const username = await this.getCurrentUsername();
@@ -304,12 +380,13 @@ export class StorageService {
 
       const accountKey = `addresses_${username}`;
       const accountResult = await chrome.storage.local.get(accountKey);
-      const accountAddresses = accountResult[accountKey] || [];
-      
-      const filteredAccountAddresses = accountAddresses.filter((addr: Address) => 
-        addr.value !== addressValue
-      );
-      
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
+      const now = Date.now();
+
+      const filteredAccountAddresses = pruneTombstones(accountAddresses.map(addr =>
+        addr.value === addressValue && !addr.deleted ? tombstoneAddress(addr, now) : addr
+      ));
+
       await chrome.storage.local.set({ [accountKey]: filteredAccountAddresses });
 
       const globalResult = await chrome.storage.local.get('generated_addresses');
@@ -334,6 +411,87 @@ export class StorageService {
     }
   }
 
+  async getDeletedAddresses(): Promise<Address[]> {
+    try {
+      const username = await this.getCurrentUsername();
+      if (!username) return [];
+      const accountKey = `addresses_${username}`;
+      const result = await chrome.storage.local.get(accountKey);
+      const accountAddresses: Address[] = result[accountKey] || [];
+      return trashRecords(pruneTombstones(accountAddresses));
+    } catch (error) {
+      console.error('Error getting deleted addresses:', error);
+      return [];
+    }
+  }
+
+  async purgeAddresses(addressValue: string | null): Promise<boolean> {
+    try {
+      const username = await this.getCurrentUsername();
+      if (!username) return false;
+
+      const accountKey = `addresses_${username}`;
+      const accountResult = await chrome.storage.local.get(accountKey);
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
+
+      const purged = pruneTombstones(accountAddresses.map(addr =>
+        addr.deleted && !addr.purged && (addressValue === null || addr.value === addressValue) ? purgeAddress(addr) : addr
+      ));
+
+      await chrome.storage.local.set({ [accountKey]: purged });
+
+      try {
+        await this.syncService.saveAddressesToSync(username, purged);
+      } catch (syncError) {
+        console.error('Sync error (non-fatal):', syncError);
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Error purging addresses:', error);
+      return false;
+    }
+  }
+
+  async restoreAddress(addressValue: string): Promise<boolean> {
+    try {
+      const username = await this.getCurrentUsername();
+      if (!username) {
+        return false;
+      }
+
+      const accountKey = `addresses_${username}`;
+      const accountResult = await chrome.storage.local.get(accountKey);
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
+      const now = Date.now();
+      const target = accountAddresses.find(addr => addr.value === addressValue && addr.deleted);
+      if (!target) return false;
+
+      const restoredAddresses = pruneTombstones(accountAddresses.map(addr =>
+        addr.value === addressValue ? revive(addr, now) : addr
+      ));
+
+      await chrome.storage.local.set({ [accountKey]: restoredAddresses });
+
+      const globalResult = await chrome.storage.local.get('generated_addresses');
+      const globalAddresses: Address[] = globalResult.generated_addresses || [];
+      if (!globalAddresses.some(addr => addr.value === addressValue && addr.username === username)) {
+        await chrome.storage.local.set({ generated_addresses: [revive(target, now), ...globalAddresses] });
+      }
+
+      try {
+        await this.syncService.saveAddressesToSync(username, restoredAddresses);
+      } catch (syncError) {
+        console.error('Sync error (non-fatal):', syncError);
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Error restoring address:', error);
+      return false;
+    }
+  }
+
   async clearAllAddresses(): Promise<boolean> {
     try {
       const username = await this.getCurrentUsername();
@@ -342,7 +500,15 @@ export class StorageService {
       }
 
       const accountKey = `addresses_${username}`;
-      await chrome.storage.local.set({ [accountKey]: [] });
+      const accountResult = await chrome.storage.local.get(accountKey);
+      const accountAddresses: Address[] = accountResult[accountKey] || [];
+      const now = Date.now();
+
+      const tombstones = pruneTombstones(accountAddresses.map(addr =>
+        addr.deleted ? addr : tombstoneAddress(addr, now)
+      ));
+
+      await chrome.storage.local.set({ [accountKey]: tombstones });
 
       const globalResult = await chrome.storage.local.get('generated_addresses');
       const globalAddresses = globalResult.generated_addresses || [];
@@ -356,7 +522,7 @@ export class StorageService {
       await this.updateAddressCount(0);
 
       try {
-        await this.syncService.saveAddressesToSync(username, []);
+        await this.syncService.saveAddressesToSync(username, tombstones);
       } catch (syncError) {
         console.error('Sync error (non-fatal):', syncError);
       }
@@ -429,15 +595,6 @@ export class StorageService {
     await chrome.storage.local.set({ hide_user_info: hide });
   }
 
-  async getHideGeneratedAddresses(): Promise<boolean> {
-    const result = await chrome.storage.local.get('hide_generated_addresses');
-    return result.hide_generated_addresses || false;
-  }
-
-  async setHideGeneratedAddresses(hide: boolean): Promise<void> {
-    await chrome.storage.local.set({ hide_generated_addresses: hide });
-  }
-
   async getShowLatest(): Promise<boolean> {
     const result = await chrome.storage.local.get('show_latest');
     return result.show_latest !== false;
@@ -445,15 +602,6 @@ export class StorageService {
 
   async setShowLatest(enabled: boolean): Promise<void> {
     await chrome.storage.local.set({ show_latest: enabled });
-  }
-
-  async getShowStats(): Promise<boolean> {
-    const result = await chrome.storage.local.get('show_stats');
-    return result.show_stats !== false;
-  }
-
-  async setShowStats(enabled: boolean): Promise<void> {
-    await chrome.storage.local.set({ show_stats: enabled });
   }
 
   async getNeverSaveAddresses(): Promise<boolean> {
@@ -485,9 +633,10 @@ export class StorageService {
 
       const duplicateIndex = existing.findIndex(a => a.recipientEmail === recipientEmail);
       if (duplicateIndex !== -1) {
-        const updated = { ...existing[duplicateIndex], alias, timestamp: Date.now(), lastModified: Date.now() };
+        const now = Date.now();
+        const updated: ReverseAlias = { ...revive(existing[duplicateIndex], now), alias, timestamp: now };
         const filtered = existing.filter((_, i) => i !== duplicateIndex);
-        const updatedList = [updated, ...filtered];
+        const updatedList = pruneTombstones([updated, ...filtered]);
         await chrome.storage.local.set({ [key]: updatedList });
 
         try {
@@ -507,7 +656,7 @@ export class StorageService {
         username
       };
 
-      const updated = [newAlias, ...existing];
+      const updated = pruneTombstones([newAlias, ...existing]);
       await chrome.storage.local.set({ [key]: updated });
 
       try {
@@ -526,15 +675,23 @@ export class StorageService {
       if (!username) return [];
 
       const key = `reverse_aliases_${username}`;
+      const result = await chrome.storage.local.get(key);
+      const localAliases: ReverseAlias[] = result[key] || [];
 
       const syncAliases = await this.syncService.getReverseAliasesFromSync(username);
       if (syncAliases !== null && syncAliases.length > 0) {
-        await chrome.storage.local.set({ [key]: syncAliases });
-        return syncAliases as ReverseAlias[];
+        const mergedAliases = pruneTombstones(await this.syncService.mergeReverseAliases(localAliases, syncAliases));
+        if (JSON.stringify(mergedAliases) !== JSON.stringify(localAliases)) {
+          await chrome.storage.local.set({ [key]: mergedAliases });
+        }
+        return liveRecords(mergedAliases);
       }
 
-      const result = await chrome.storage.local.get(key);
-      return result[key] || [];
+      const keptAliases = pruneTombstones(localAliases);
+      if (keptAliases.length !== localAliases.length) {
+        await chrome.storage.local.set({ [key]: keptAliases });
+      }
+      return liveRecords(keptAliases);
     } catch (error) {
       console.error('Error getting reverse aliases:', error);
       return [];
@@ -550,11 +707,11 @@ export class StorageService {
       const result = await chrome.storage.local.get(key);
       const aliases: ReverseAlias[] = result[key] || [];
 
-      const updated = aliases.map(a =>
+      const updated = pruneTombstones(aliases.map(a =>
         a.recipientEmail === recipientEmail
           ? { ...a, notes, lastModified: Date.now() }
           : a
-      );
+      ));
 
       await chrome.storage.local.set({ [key]: updated });
 
@@ -580,11 +737,11 @@ export class StorageService {
       const result = await chrome.storage.local.get(key);
       const aliases: ReverseAlias[] = result[key] || [];
 
-      const updated = aliases.map(a =>
+      const updated = pruneTombstones(aliases.map(a =>
         a.recipientEmail === recipientEmail
           ? { ...a, tags, lastModified: Date.now() }
           : a
-      );
+      ));
 
       await chrome.storage.local.set({ [key]: updated });
 
@@ -610,7 +767,10 @@ export class StorageService {
       const result = await chrome.storage.local.get(key);
       const aliases: ReverseAlias[] = result[key] || [];
 
-      const filtered = aliases.filter(a => a.recipientEmail !== recipientEmail);
+      const now = Date.now();
+      const filtered = pruneTombstones(aliases.map(a =>
+        a.recipientEmail === recipientEmail && !a.deleted ? tombstoneReverseAlias(a, now) : a
+      ));
       await chrome.storage.local.set({ [key]: filtered });
 
       try {
@@ -626,16 +786,91 @@ export class StorageService {
     }
   }
 
+  async getDeletedReverseAliases(): Promise<ReverseAlias[]> {
+    try {
+      const username = await this.getCurrentUsername();
+      if (!username) return [];
+      const key = `reverse_aliases_${username}`;
+      const result = await chrome.storage.local.get(key);
+      const aliases: ReverseAlias[] = result[key] || [];
+      return trashRecords(pruneTombstones(aliases));
+    } catch (error) {
+      console.error('Error getting deleted reverse aliases:', error);
+      return [];
+    }
+  }
+
+  async purgeReverseAliases(recipientEmail: string | null): Promise<boolean> {
+    try {
+      const username = await this.getCurrentUsername();
+      if (!username) return false;
+
+      const key = `reverse_aliases_${username}`;
+      const result = await chrome.storage.local.get(key);
+      const aliases: ReverseAlias[] = result[key] || [];
+
+      const purged = pruneTombstones(aliases.map(a =>
+        a.deleted && !a.purged && (recipientEmail === null || a.recipientEmail === recipientEmail) ? purgeReverseAlias(a) : a
+      ));
+      await chrome.storage.local.set({ [key]: purged });
+
+      try {
+        await this.syncService.saveReverseAliasesToSync(username, purged);
+      } catch (syncError) {
+        console.error('Sync error (non-fatal):', syncError);
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Error purging reverse aliases:', error);
+      return false;
+    }
+  }
+
+  async restoreReverseAlias(recipientEmail: string): Promise<boolean> {
+    try {
+      const username = await this.getCurrentUsername();
+      if (!username) return false;
+
+      const key = `reverse_aliases_${username}`;
+      const result = await chrome.storage.local.get(key);
+      const aliases: ReverseAlias[] = result[key] || [];
+      const now = Date.now();
+      if (!aliases.some(a => a.recipientEmail === recipientEmail && a.deleted)) return false;
+
+      const restored = pruneTombstones(aliases.map(a =>
+        a.recipientEmail === recipientEmail ? revive(a, now) : a
+      ));
+      await chrome.storage.local.set({ [key]: restored });
+
+      try {
+        await this.syncService.saveReverseAliasesToSync(username, restored);
+      } catch (syncError) {
+        console.error('Sync error (non-fatal):', syncError);
+      }
+
+      return true;
+    } catch (error) {
+      console.error('Error restoring reverse alias:', error);
+      return false;
+    }
+  }
+
   async clearAllReverseAliases(): Promise<boolean> {
     try {
       const username = await this.getCurrentUsername();
       if (!username) return false;
 
       const key = `reverse_aliases_${username}`;
-      await chrome.storage.local.set({ [key]: [] });
+      const result = await chrome.storage.local.get(key);
+      const aliases: ReverseAlias[] = result[key] || [];
+      const now = Date.now();
+
+      const tombstones = pruneTombstones(aliases.map(a => a.deleted ? a : tombstoneReverseAlias(a, now)));
+      await chrome.storage.local.set({ [key]: tombstones });
 
       try {
-        await this.syncService.saveReverseAliasesToSync(username, []);
+        await this.syncService.saveReverseAliasesToSync(username, tombstones);
       } catch (syncError) {
         console.error('Sync error (non-fatal):', syncError);
       }
@@ -647,12 +882,4 @@ export class StorageService {
     }
   }
 
-  async getHideReverseAliases(): Promise<boolean> {
-    const result = await chrome.storage.local.get('hide_reverse_aliases');
-    return result.hide_reverse_aliases || false;
-  }
-
-  async setHideReverseAliases(hide: boolean): Promise<void> {
-    await chrome.storage.local.set({ hide_reverse_aliases: hide });
-  }
 }
