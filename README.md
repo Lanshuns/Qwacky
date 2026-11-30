@@ -9,14 +9,11 @@
 <p align="center">
   <a href="https://chromewebstore.google.com/detail/qwacky/kieehbhdbincplacegpjdkoglfakboeo"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Lanshuns/Qwacky/store-cards/chromium-dark.svg">
-    <img src="https://raw.githubusercontent.com/Lanshuns/Qwacky/store-cards/chromium-light.svg" alt="Add Qwacky to Chrome, Edge, Brave and other Chromium browsers from the Chrome Web Store" width="560">
+    <img src="https://raw.githubusercontent.com/Lanshuns/Qwacky/store-cards/chromium-light.svg" alt="Add Qwacky to Chrome, Edge, Brave and other Chromium browsers from the Chrome Web Store" width="380">
   </picture></a>
-</p>
-
-<p align="center">
   <a href="https://addons.mozilla.org/en-US/firefox/addon/qwacky/"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Lanshuns/Qwacky/store-cards/firefox-dark.svg">
-    <img src="https://raw.githubusercontent.com/Lanshuns/Qwacky/store-cards/firefox-light.svg" alt="Add Qwacky to Firefox, LibreWolf, Zen, Waterfox and other Firefox-based browsers, desktop and Android, from Firefox Add-ons" width="560">
+    <img src="https://raw.githubusercontent.com/Lanshuns/Qwacky/store-cards/firefox-light.svg" alt="Add Qwacky to Firefox, LibreWolf, Zen, Waterfox and other Firefox-based browsers, desktop and Android, from Firefox Add-ons" width="380">
   </picture></a>
 </p>
 
