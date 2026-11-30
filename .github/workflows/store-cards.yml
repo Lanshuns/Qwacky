@@ -1,0 +1,49 @@
+name: Store cards
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - scripts/store-cards.mjs
+      - assets/images/stores/icons-*.png
+      - .github/workflows/store-cards.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: store-cards
+
+jobs:
+  cards:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Load the published cards
+        run: |
+          mkdir -p published
+          if git fetch --depth=1 origin store-cards; then
+            git archive FETCH_HEAD | tar -x -C published
+          fi
+      - run: node scripts/store-cards.mjs --out next --prev published/stats.json
+      - name: Publish to the store-cards branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if diff -rq published next > /dev/null 2>&1; then
+            echo "Cards unchanged"
+            exit 0
+          fi
+          cd next
+          git init -q -b store-cards
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Update store cards"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" store-cards
