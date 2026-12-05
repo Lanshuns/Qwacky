@@ -1,0 +1,12 @@
+{
+  "chromium": {
+    "version": "3.1.0",
+    "users": "854",
+    "rating": "5.0"
+  },
+  "firefox": {
+    "version": "3.1.0",
+    "users": "138",
+    "rating": "5.0"
+  }
+}
