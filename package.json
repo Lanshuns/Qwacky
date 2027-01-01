@@ -41,6 +41,7 @@
     "update-version": "node scripts/update-version.js",
     "package:chrome": "RELEASE=true npm run build && node scripts/package.js chrome",
     "package:firefox": "RELEASE=true npm run build:firefox && node scripts/package.js firefox",
-    "package": "npm run package:chrome && npm run package:firefox"
+    "package": "npm run package:chrome && npm run package:firefox",
+    "release": "node scripts/release.mjs"
   }
 }

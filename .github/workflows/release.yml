@@ -1,0 +1,155 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+env:
+  CHROME_EXTENSION_ID: kieehbhdbincplacegpjdkoglfakboeo
+  CHROME_SUBMIT: 'false'
+  WEB_EXT: web-ext@10.10.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - id: version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json ($version)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: npx tsc --noEmit --noUnusedLocals --noUnusedParameters -p .
+      - run: npm run package
+      - run: git archive --format=zip -o "releases/qwacky-v${{ steps.version.outputs.version }}-source.zip" HEAD
+      - run: node scripts/release-notes.mjs "${{ steps.version.outputs.version }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: releases/
+
+  check-keys:
+    if: github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+      - run: node scripts/stores.mjs check
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+          CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
+          CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+
+  github-release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: releases
+      - run: >
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --title "$GITHUB_REF_NAME"
+          --notes-file releases/notes.md
+          "releases/chrome-v${{ needs.build.outputs.version }}.zip"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  firefox-xpi:
+    if: github.ref_type == 'tag'
+    needs: [build, github-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build:firefox
+      - run: >
+          npx --yes "$WEB_EXT" sign
+          --channel unlisted
+          --source-dir dist_firefox
+          --artifacts-dir signed
+          --ignore-files "**/*.map"
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+      - run: |
+          xpi="firefox-v${{ needs.build.outputs.version }}.xpi"
+          mv signed/*.xpi "$xpi"
+          gh release upload "$GITHUB_REF_NAME" "$xpi" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  firefox-store:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: RELEASE=true npm run build:firefox
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: releases
+      - run: >
+          npx --yes "$WEB_EXT" sign
+          --channel listed
+          --approval-timeout 0
+          --source-dir dist_firefox
+          --artifacts-dir signed
+          --ignore-files "**/*.map"
+          --upload-source-code "releases/qwacky-v${{ needs.build.outputs.version }}-source.zip"
+          --amo-metadata releases/amo.json
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+
+  chrome-store:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      CWS_SERVICE_ACCOUNT_KEY: ${{ secrets.CWS_SERVICE_ACCOUNT_KEY }}
+      CWS_PUBLISHER_ID: ${{ secrets.CWS_PUBLISHER_ID }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 20
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: releases
+      - run: node scripts/stores.mjs chrome-upload "releases/chrome-v${{ needs.build.outputs.version }}.zip"
+      - if: env.CHROME_SUBMIT == 'true'
+        run: node scripts/stores.mjs chrome-publish
