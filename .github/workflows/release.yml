@@ -7,7 +7,7 @@ on:
 
 env:
   CHROME_EXTENSION_ID: kieehbhdbincplacegpjdkoglfakboeo
-  CHROME_SUBMIT: 'false'
+  CHROME_SUBMIT: 'true'
   WEB_EXT: web-ext@10.10.0
 
 jobs:
