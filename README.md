@@ -93,6 +93,7 @@ Load `dist_chrome/` with "Load unpacked" in `chrome://extensions/`, or load `dis
 
 - **Star the repository** on GitHub, it helps others discover the project
 - **Leave a review** on the [Chrome Web Store](https://chromewebstore.google.com/detail/qwacky/kieehbhdbincplacegpjdkoglfakboeo/reviews) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/qwacky/reviews/), it makes a big difference
+- **Take part** by reporting a bug, suggesting an idea or opening a pull request, every contribution moves the project forward. Start with [CONTRIBUTING.md](CONTRIBUTING.md)
 
 # Acknowledgments
 
