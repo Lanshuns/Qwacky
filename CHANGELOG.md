@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.1
+
+### Added
+- **Double click to edit a note** - double click the empty area, date or note of an address to edit its note. Clicking the address itself still copies it (suggested by kolp on the Privacy Guides forum)
+- **Shortcut to open Qwacky in Firefox** - choose your own keys for it in Manage Extension Shortcuts, as you already can in Chrome
+
+### Fixed
+- **Info icons in Firefox** - the explanations next to the options in Settings now show in the popup
+
 ## 3.1.0
 
 ### Added

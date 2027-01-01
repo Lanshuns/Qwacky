@@ -70,6 +70,10 @@ export const InfoHint = ({ children, label = 'More info' }: InfoHintProps) => {
 
   useEffect(() => {
     if (!open) return
+    const { innerWidth, innerHeight } = window
+    const handleResize = () => {
+      if (window.innerWidth !== innerWidth || window.innerHeight !== innerHeight) close()
+    }
     const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as Node
       if (buttonRef.current?.contains(target) || bubbleRef.current?.contains(target)) return
@@ -81,12 +85,12 @@ export const InfoHint = ({ children, label = 'More info' }: InfoHintProps) => {
     document.addEventListener('pointerdown', handlePointerDown)
     document.addEventListener('keydown', handleKey)
     window.addEventListener('scroll', close, true)
-    window.addEventListener('resize', close)
+    window.addEventListener('resize', handleResize)
     return () => {
       document.removeEventListener('pointerdown', handlePointerDown)
       document.removeEventListener('keydown', handleKey)
       window.removeEventListener('scroll', close, true)
-      window.removeEventListener('resize', close)
+      window.removeEventListener('resize', handleResize)
     }
   }, [open])
 

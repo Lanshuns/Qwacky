@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Qwacky",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "Open source client for DuckDuckGo Email Protection: generate, manage and send from @duck.com addresses.",
   "minimum_chrome_version": "111",
   "icons": {

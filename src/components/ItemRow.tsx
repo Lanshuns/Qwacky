@@ -105,8 +105,14 @@ export const ItemRow = React.memo<ItemRowProps>(({
 
   const canTurn = canToggleActive && !(item.main && !isOff);
 
+  const handleDoubleClick = (event: React.MouseEvent) => {
+    if (isEditing || isEditingTags) return;
+    if ((event.target as Element).closest('button, [role="button"], [role="menu"]')) return;
+    onEditNotes(item);
+  };
+
   return (
-    <AddressItem role="listitem">
+    <AddressItem role="listitem" onDoubleClick={handleDoubleClick}>
       <AddressMain>
         <AddressHeader
           onClick={(e) => copyToClipboard(item.copyText, e.nativeEvent)}
