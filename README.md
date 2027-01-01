@@ -1,10 +1,14 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Lanshuns/Qwacky/main/assets/icons/qwacky-logo-256.png" alt="Qwacky logo" height="128">
-</p>
+<h1><picture>
+  <source media="(max-width: 767px)" srcset="https://raw.githubusercontent.com/Lanshuns/Qwacky/main/assets/images/logo-small.png 3x">
+  <source media="(min-width: 1280px)" srcset="https://raw.githubusercontent.com/Lanshuns/Qwacky/main/assets/images/logo-wide.png 2x">
+  <source media="(min-width: 768px)" srcset="https://raw.githubusercontent.com/Lanshuns/Qwacky/main/assets/icons/qwacky-logo-256.png 2x">
+  <img src="https://raw.githubusercontent.com/Lanshuns/Qwacky/main/assets/icons/qwacky-128.png" alt="Qwacky logo" align="left">
+</picture>Qwacky</h1>
 
-<h1 align="center">Qwacky</h1>
+<p>A home for your DuckDuckGo <b>@duck.com</b> addresses.<br>
+Generate, organise and send from them, right in your browser.</p>
 
-<p align="center">A home for your DuckDuckGo <b>@duck.com</b> addresses. Generate, organise and send from them, right in your browser.</p>
+<br clear="left">
 
 <p align="center">
   <a href="https://chromewebstore.google.com/detail/qwacky/kieehbhdbincplacegpjdkoglfakboeo"><picture>
@@ -18,7 +22,7 @@
 </p>
 
 <p align="center">
-<a href="#why-qwacky">Why&nbsp;Qwacky?</a>&nbsp;&nbsp;&bull;&nbsp;&nbsp;<a href="#features">Features</a>&nbsp;&nbsp;&bull;&nbsp;&nbsp;<a href="#privacy">Privacy</a>&nbsp;&nbsp;&bull;&nbsp;&nbsp;<a href="#install-manually">Install</a>&nbsp;&nbsp;&bull;&nbsp;&nbsp;<a href="#development">Development</a>&nbsp;&nbsp;&bull;&nbsp;&nbsp;<a href="#support-the-project">Support</a>
+<a href="#why-qwacky">Why&nbsp;Qwacky?</a>&nbsp;&nbsp;&bull;&nbsp; <a href="#features">Features</a>&nbsp;&nbsp;&bull;&nbsp; <a href="#privacy">Privacy</a>&nbsp;&nbsp;&bull;&nbsp; <a href="#install-manually">Install</a>&nbsp;&nbsp;&bull;&nbsp; <a href="#development">Development</a>&nbsp;&nbsp;&bull;&nbsp; <a href="#support-the-project">Support</a>
 </p>
 
 <p align="center">
@@ -89,17 +93,6 @@ Load `dist_chrome/` with "Load unpacked" in `chrome://extensions/`, or load `dis
 
 - **Star the repository** on GitHub, it helps others discover the project
 - **Leave a review** on the [Chrome Web Store](https://chromewebstore.google.com/detail/qwacky/kieehbhdbincplacegpjdkoglfakboeo/reviews) or [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/qwacky/reviews/), it makes a big difference
-- **Donate via cryptocurrency:**
-
-| Currency | Address |
-|----------|---------|
-| **Bitcoin (BTC)** | `bc1qmmwwsn4cvpsx39sf53qsqcjyjzsqp90lus365w` |
-| **Ethereum (ETH)** | `0x08658772EeC32e72456048Be5D5a52bd3bcb01bc` |
-| **Litecoin (LTC)** | `LKYDeJWeo3kMG1TbY4cqSi87wFeR6YUXP2` |
-| **USDT (TRON/TRX)** | `TAhdRW3nJxinWjrdYfSWB31RdjRkQKvkEq` |
-| **USDT (BEP-20)** | `0x08658772EeC32e72456048Be5D5a52bd3bcb01bc` |
-
-> If you'd like to be recognized for your donation, feel free to [open an issue](https://github.com/Lanshuns/Qwacky/issues/new) with your name and transaction ID, and I'll add you to the supporters list!
 
 # Acknowledgments
 
