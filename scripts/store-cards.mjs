@@ -46,7 +46,7 @@ const fetchFirefox = async () => {
 
 const fetchChrome = async () => {
   const html = await fetchText(`https://chromewebstore.google.com/detail/qwacky/${CWS_ID}?hl=en`);
-  const users = html.match(/>([\d,]+\+?) users?</)?.[1];
+  const users = html.match(/>([\d,]+\+?)(?:<\/span><span[^>]*>| )users?</)?.[1];
   const rating = html.match(/>([\d.]+) out of 5</)?.[1];
   const version = html.match(/>Version<\/div><div[^>]*>([\d.]+)</)?.[1];
   if (!users || !version) throw new Error('Could not read the Chrome Web Store listing');
